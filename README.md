@@ -30,8 +30,8 @@ Muse.run
 `{"count": 2, "ok": true}`.
 
 It works inside a firmware made with Meta's [Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk), called "the SDK"
-below. [`example/`](example/README.md) is one such firmware, ready to build. This is an unofficial project, not made or
-endorsed by Meta.
+below. To try it, build [the example](example/README.md), a firmware for the M5Stack Chain DualKey, the one board it has run
+on. This is an unofficial project, not made or endorsed by Meta.
 
 ## What it does, and what it leaves to others
 
@@ -41,8 +41,6 @@ endorsed by Meta.
 | **the SDK** | Wi-Fi, pairing, the encrypted session with Muse, the SDK token, the setup button and the status LED |
 | **other mrbgems** | the hardware your blocks use: `GPIO` above is from picoruby-gpio |
 | **your firmware** | starting the PicoRuby VM and its memory, connecting this mrbgem to the SDK, and the settings of your board |
-
-[`example/`](example/README.md) shows the last row for one board.
 
 ## Write a command
 
@@ -67,7 +65,7 @@ The types tell Muse what to send, and nothing checks what arrives. Check it your
 ### The result
 
 Return a Hash. Its keys are Strings or Symbols, and its values are `nil`, `true`, `false`, numbers, Strings, Symbols, Arrays
-and Hashes. Muse receives it as JSON, with an `ok` that tells it that the block did its work.
+and Hashes. It can be nested 8 levels deep, with keys of up to 63 bytes. Muse receives it as JSON, with `"ok": true` added.
 
 ### Keep state
 
@@ -82,24 +80,16 @@ RAM: a restart sets it back.
 | it returns something other than a Hash | a `TypeError` |
 | it takes longer than `timeout_ms` | an error that it did not answer in time |
 
-The program goes on after all of these. Two things to keep in mind:
-
-- **Keep blocks short.** Commands run one at a time, and the next call waits until your block returns.
-- **A timeout does not stop your block.** It runs to its end, and only its answer is thrown away. A call that
-  spent its whole `timeout_ms` waiting for another block is not started.
+The program goes on after all of these. Commands run one at a time, so keep blocks short: the next call waits until your
+block returns, and a timeout does not stop a block.
 
 An error outside the blocks ends the program, and its commands time out from then on. The component in `example/` writes
 the reason to the log, on a line that starts with `muse_ruby: the program ended:`.
-
-Muse decides when to call a command, and may call it when you did not expect it. Leave out what could do harm.
 
 ### Limits
 
 - 8 commands, with 1,536 bytes of names, descriptions and types in all. One more raises `Muse::Error`.
 - 8 calls at a time, waiting or running. Muse gets a "busy" error for more.
-- A result can be nested 8 levels deep, with keys of up to 63 bytes.
-
-The memory for your program is the heap that your firmware gives the VM.
 
 ## Put it into your firmware
 
@@ -114,44 +104,13 @@ firmware of your own, these are the parts to connect:
 3. **The SDK.** Name that component in the SDK's
    [product extension](https://github.com/meta/muse-gadget-sdk/blob/main/esp32/docs/product-integration.md). When the SDK
    registers its commands, call `MUSE_each_command` and add each one to the SDK's list. When it gets a command, call
-   `MUSE_invoke`, which returns false for a command that is not Ruby's. Both are in [`include/picoruby_muse.h`](include/picoruby_muse.h).
-4. **The VM.** Start it in a FreeRTOS task of its own, and run your program there.
+   `MUSE_invoke`, which queues the call and returns at once, or returns false for a command that is not Ruby's. Both are in
+   [`include/picoruby_muse.h`](include/picoruby_muse.h).
+4. **The VM.** Start it in a FreeRTOS task of its own, and run your program there. The blocks run on that task.
 
 [`example/components/muse_ruby`](example/components/muse_ruby) does 2, 3 and 4, and
-[`example/build_config.rb`](example/build_config.rb) does 1. The SDK itself stays unchanged.
-
-## How it works
-
-```
-Muse
-   |  encrypted session
-the SDK                 runs on the task of its session
-   |  "demo.count, by 2", in a FreeRTOS queue
-Muse.run                runs on the task of the PicoRuby VM
-   |
-your block
-```
-
-The SDK's session must not wait for your block, and the Ruby VM must not be entered from another task. So `MUSE_invoke`
-only puts the call in a queue. `Muse.run` looks there every 20 milliseconds, on the VM's own task, calls your block, and
-hands the answer back to the SDK. A timer answers for a block that takes too long.
-
-## Where it has run
-
-On an M5Stack Chain DualKey, an ESP32-S3 board, with the firmware in [`example/`](example/README.md). It has not been tried
-on other boards.
+[`example/build_config.rb`](example/build_config.rb) does 1.
 
 ## License
 
-The code in this repository is under the [MIT License](LICENSE), except for these files:
-
-- [`example/firmware/sdkconfig.nopsram`](example/firmware/sdkconfig.nopsram) is adapted from the Muse Gadget SDK, under the
-  [Apache License 2.0](LICENSES/muse-gadget-sdk.txt).
-- [`example/build_config.rb`](example/build_config.rb) and `example/components/muse_ruby/CMakeLists.txt` are adapted from
-  [R2P2-ESP32](https://github.com/picoruby/R2P2-ESP32), under [its MIT License](LICENSES/R2P2-ESP32.txt).
-
-The Muse Gadget SDK is not in this repository. It is under the Apache License 2.0 with some files under other licenses, and
-its terms apply to a firmware that contains it. Meta's [Gadget SDK Token Terms](https://gadgets.muse.ai/sdk-terms) apply to
-the token that a gadget needs for pairing.
-
-This project is not affiliated with Meta Platforms, Inc., whose names Muse and Meta are.
+[MIT](LICENSE)

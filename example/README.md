@@ -1,9 +1,7 @@
 # Example: a firmware with picoruby-muse
 
-One firmware that has [picoruby-muse](../README.md) in it, for one board: the
+A firmware with [picoruby-muse](../README.md) in it, for the
 [M5Stack Chain DualKey](https://docs.m5stack.com/en/chain/Chain_DualKey), a small board with an ESP32-S3 chip and two keys.
-Everything about that board, ESP-IDF, writing and pairing is here. How to write commands is in the
-[README of the mrbgem](../README.md#write-a-command).
 
 The program is [`app.rb`](app.rb). It gives Muse two commands:
 
@@ -16,7 +14,6 @@ The program is [`app.rb`](app.rb). It gives Muse two commands:
 
 - A Chain DualKey and a USB cable that carries data.
 - The Muse app on an iPhone, with your Muse account, and 2.4 GHz Wi-Fi.
-- An SDK token from Meta, which you generate with the same account in step 3. It has [its own terms](#the-token).
 - A Mac. The scripts that write to the board use macOS commands.
 - CRuby 4 and Bundler, to build PicoRuby.
 - [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v6.0.3/esp32s3/get-started/) v6.0.3, the compiler and libraries for
@@ -63,15 +60,15 @@ board and plug it in again without holding a key.
 
 The SDK needs a token before a gadget can pair. Leave the board connected over USB.
 
-1. On [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens), generate a token and press **Copy**.
-2. Run:
+1. Read Meta's [Gadget SDK Token Terms](https://gadgets.muse.ai/sdk-terms).
+2. On [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens), sign in with your Muse account, generate a token and
+   press **Copy**.
+3. Run:
 
    ```sh
    ruby example/board.rb keep-token    # from the clipboard to your Mac's Keychain, as muse-gadget-sdk-token
    ruby example/board.rb give-token    # from the Keychain to the board
    ```
-
-The scripts do not show the token, and the firmware file does not contain it.
 
 ## 4. Pair it with Muse
 
@@ -98,33 +95,30 @@ example/build.sh
 ruby example/board.rb flash
 ```
 
-- On this board, KEY1 (pin 0), the LEDs (pin 21) and their power (pin 40) belong to the SDK. KEY2 (pin 17) is yours.
+- Commands are described in the [README of picoruby-muse](../README.md#write-a-command).
+- KEY2 is on pin 17. KEY1 (pin 0), the LEDs (pin 21) and their power (pin 40) are used by the SDK.
 - The VM has a heap of 64 KB for your program and its data.
-- `GPIO` is the only mrbgem for hardware in this firmware. The mrbgems are listed in [`build_config.rb`](build_config.rb).
-- If an error ends your program, the board's log on USB has the reason, on a line that starts with
+- To use hardware other than `GPIO`, add its mrbgem to [`build_config.rb`](build_config.rb).
+- If every command times out, look at the board's log on USB. An error that ended the program is on a line that starts with
   `muse_ruby: the program ended:`.
 
-## What is in here
+The Wi-Fi password and the token stay in the board's flash. Before you give the board away, erase them with
+`ruby example/board.rb flash --erase-all`.
+
+## Use another board
+
+This example has run on the DualKey only. These are the files that know the board:
 
 | | |
 |---|---|
-| [`app.rb`](app.rb) | the Ruby program |
-| [`build_config.rb`](build_config.rb) | the mrbgems of PicoRuby |
-| [`components/muse_ruby`](components/muse_ruby) | the ESP-IDF component that starts the VM and connects picoruby-muse to the SDK |
-| [`firmware/`](firmware) | the ESP-IDF project. `sdkconfig.dualkey` and `sdkconfig.nopsram` have the settings of the board |
-| `setup.sh`, `build.sh`, `board.rb` | download, build, and write to the board |
+| [`firmware/sdkconfig.dualkey`](firmware/sdkconfig.dualkey) | the pins of the setup button and the LEDs, and the memory settings that make room for the VM |
+| [`firmware/sdkconfig.nopsram`](firmware/sdkconfig.nopsram) | the chip, 8 MB of flash, no PSRAM |
+| [`board.rb`](board.rb) | the check in `dualkey?`, which refuses other boards |
+| [`app.rb`](app.rb) | the pin of KEY2 |
 
-For another board, the pins, the flash and the memory are in the two `sdkconfig` files, and `board.rb` refuses a board that is
-not like the DualKey. This example has run on the DualKey only.
+## Files from other projects
 
-The DualKey has no PSRAM, so `sdkconfig.dualkey` makes room for the VM: Wi-Fi and Bluetooth run from flash, and Wi-Fi has
-fewer buffers.
-
-## The token
-
-Meta's [Gadget SDK Token Terms](https://gadgets.muse.ai/sdk-terms) apply to your token, and no license here gives you one. In
-short: it is for you, for personal and non-commercial use. Do not publish or share it, and do not put it in devices that you
-sell or advertise. Read the terms before you give a device to someone else.
-
-The board keeps the Wi-Fi password and the token unencrypted in its flash. Before you give it away, write it once more with
-`ruby example/board.rb flash --erase-all`.
+- [`firmware/sdkconfig.nopsram`](firmware/sdkconfig.nopsram) is adapted from the Muse Gadget SDK, under the
+  [Apache License 2.0](../LICENSES/muse-gadget-sdk.txt).
+- [`build_config.rb`](build_config.rb) and [`components/muse_ruby/CMakeLists.txt`](components/muse_ruby/CMakeLists.txt) are
+  adapted from [R2P2-ESP32](https://github.com/picoruby/R2P2-ESP32), under [its MIT License](../LICENSES/R2P2-ESP32.txt).
