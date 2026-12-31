@@ -72,7 +72,8 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,-u,muse_ruby_start")
 set(app_c ${CMAKE_CURRENT_BINARY_DIR}/muse_ruby_app.c)
 add_custom_command(
   OUTPUT ${app_c}
-  COMMAND ${PICORUBY_DIR}/bin/mrbc -Bmuse_ruby_app -o${app_c} $ENV{MUSE_APP}
-  DEPENDS $ENV{MUSE_APP}
+  COMMAND ${COMPONENT_DIR}/wrap.sh $ENV{MUSE_APP} ${CMAKE_CURRENT_BINARY_DIR}/muse_ruby_app.rb
+  COMMAND ${PICORUBY_DIR}/bin/mrbc -Bmuse_ruby_app -o${app_c} ${CMAKE_CURRENT_BINARY_DIR}/muse_ruby_app.rb
+  DEPENDS $ENV{MUSE_APP} ${COMPONENT_DIR}/wrap.sh
   VERBATIM)
 target_sources(${COMPONENT_LIB} PRIVATE ${app_c})
