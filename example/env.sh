@@ -1,0 +1,9 @@
+EXAMPLE=$(cd "$(dirname "$0")" && pwd)
+WORK=$EXAMPLE/build
+SDK_URL=https://github.com/meta/muse-gadget-sdk.git
+SDK_COMMIT=ce40d732c8a7ba7da31df236a5d8372e81035efa
+R2P2_URL=https://github.com/picoruby/R2P2-ESP32.git
+R2P2_COMMIT=bdb575aeeb61292dfe5a0b007968599a63700b90
+IDF_EXPORT=${IDF_EXPORT:-$HOME/esp/esp-idf-v6.0.3/export.sh}
+SDK=$WORK/muse-gadget-sdk
+R2P2=$WORK/R2P2-ESP32
