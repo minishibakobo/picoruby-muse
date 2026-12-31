@@ -1,7 +1,8 @@
-# Example: a firmware with picoruby-muse
+# A firmware with picoruby-muse for the Chain DualKey
 
-A firmware with [picoruby-muse](../README.md) in it, for the
-[M5Stack Chain DualKey](https://docs.m5stack.com/en/chain/Chain_DualKey), a small board with an ESP32-S3 chip and two keys.
+This example builds [picoruby-muse](../README.md) into a firmware for the
+[M5Stack Chain DualKey](https://docs.m5stack.com/en/chain/Chain_DualKey), a small board with an ESP32-S3 chip and two keys,
+and pairs it with Muse.
 
 The program is [`app.rb`](app.rb). It gives Muse two commands:
 
@@ -15,7 +16,9 @@ The program is [`app.rb`](app.rb). It gives Muse two commands:
 - A Chain DualKey and a USB cable that carries data.
 - The Muse app on an iPhone, with your Muse account, and 2.4 GHz Wi-Fi.
 - A Mac. The scripts that write to the board use macOS commands.
-- CRuby 4 and Bundler, to build PicoRuby.
+- [picorake](https://github.com/minishibakobo/picorake#installing), which runs every step below, and PicoRuby 4.1.0 or later
+  to run it.
+- CRuby 4 and Bundler, to build PicoRuby for the board.
 - [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v6.0.3/esp32s3/get-started/) v6.0.3, the compiler and libraries for
   the chip. You install it once. It is a large download:
 
@@ -31,9 +34,9 @@ The program is [`app.rb`](app.rb). It gives Muse two commands:
 
 ```sh
 git clone https://github.com/minishibakobo/picoruby-muse
-cd picoruby-muse
-example/setup.sh    # downloads PicoRuby and the Muse Gadget SDK into example/build
-example/build.sh    # builds the firmware with example/app.rb in it
+cd picoruby-muse/example
+picorake setup    # downloads PicoRuby and the Muse Gadget SDK into build/
+picorake build    # builds the firmware with app.rb in it
 ```
 
 The build ends with a warning that there is no SDK token. That is right: the token goes to the board in step 3.
@@ -48,7 +51,7 @@ M5Stack's [guide](https://docs.m5stack.com/en/guide/chain_dualkey/usage).
 2. Run:
 
    ```sh
-   ruby example/board.rb flash --erase-all
+   picorake flash:erase_all
    ```
 
 It writes only to an ESP32-S3 with 8 MB of flash and no PSRAM, as the DualKey has. Unplug other boards of that kind first.
@@ -66,8 +69,8 @@ The SDK needs a token before a gadget can pair. Leave the board connected over U
 3. Run:
 
    ```sh
-   ruby example/board.rb keep-token    # from the clipboard to your Mac's Keychain, as muse-gadget-sdk-token
-   ruby example/board.rb give-token    # from the Keychain to the board
+   picorake token:keep    # from the clipboard to your Mac's Keychain, as muse-gadget-sdk-token
+   picorake token:give    # from the Keychain to the board
    ```
 
 ## 4. Pair it with Muse
@@ -87,12 +90,12 @@ With KEY2 up, the answers are `{"count":2,"ok":true}`, `{"count":5,"ok":true}` a
 
 ## Put your own program on it
 
-Edit [`app.rb`](app.rb), then build it and write it again. This time you need neither `--erase-all` nor the download mode,
-and the board keeps its pairing, Wi-Fi and token:
+Edit [`app.rb`](app.rb), then build it and write it again. This time you do not need the download mode, and the board
+keeps its pairing, Wi-Fi and token:
 
 ```sh
-example/build.sh
-ruby example/board.rb flash
+picorake build
+picorake flash
 ```
 
 - Commands are described in the [README of picoruby-muse](../README.md#write-a-command).
@@ -103,11 +106,11 @@ ruby example/board.rb flash
   `muse_ruby: the program ended:`.
 
 The Wi-Fi password and the token stay in the board's flash. Before you give the board away, erase them with
-`ruby example/board.rb flash --erase-all`.
+`picorake flash:erase_all`.
 
 ## Use another board
 
-This example has run on the DualKey only. These are the files that know the board:
+This example has run on the DualKey only. For another board, change these files:
 
 | | |
 |---|---|

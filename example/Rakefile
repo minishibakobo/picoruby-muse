@@ -1,0 +1,33 @@
+desc "Download PicoRuby and the Muse Gadget SDK into build/"
+task :setup do
+  sh "#{__dir__}/setup.sh"
+end
+
+desc "Build the firmware with app.rb in it"
+task :build do
+  sh({ "RUBY" => RbConfig.ruby }, "#{__dir__}/build.sh")
+end
+
+desc "Write the firmware to the board and keep its pairing, Wi-Fi and token"
+task :flash do
+  ruby "#{__dir__}/board.rb", "flash"
+end
+
+namespace :flash do
+  desc "Erase everything on the board, then write the firmware"
+  task :erase_all do
+    ruby "#{__dir__}/board.rb", "flash", "--erase-all"
+  end
+end
+
+namespace :token do
+  desc "Move the SDK token from the clipboard to the Keychain"
+  task :keep do
+    ruby "#{__dir__}/board.rb", "keep-token"
+  end
+
+  desc "Give the board the SDK token in the Keychain"
+  task :give do
+    ruby "#{__dir__}/board.rb", "give-token"
+  end
+end

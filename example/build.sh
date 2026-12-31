@@ -4,8 +4,8 @@ set -eu
 picoruby=$R2P2/components/picoruby-esp32/picoruby
 firmware=$EXAMPLE/firmware
 out=$WORK/dualkey
-[ -d "$picoruby" ] || { echo "run setup.sh first" >&2; exit 1; }
-PATH=$(ruby -e 'print RbConfig::CONFIG["bindir"]'):$PATH
+[ -d "$picoruby" ] || { echo "run picorake setup first" >&2; exit 1; }
+PATH=$(dirname "$RUBY"):$PATH
 export PATH LC_ALL=C.UTF-8 R2P2 MUSE_SDK=$SDK MUSE_APP=$EXAMPLE/app.rb
 if [ ! -x "$picoruby/bin/mrbc" ]; then
   (cd "$picoruby" && bundle install && rake)

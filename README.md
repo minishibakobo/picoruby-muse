@@ -25,13 +25,12 @@ end
 Muse.run
 ```
 
-`BUTTON_PIN` stands for a pin of your board, with a button that connects it to ground. Ask Muse in the chat to add 2 with
-`demo.count`, for the first time: Muse sends `{"by": 2}`, the block runs on your device, and Muse gets
-`{"count": 2, "ok": true}`.
+`BUTTON_PIN` stands for a pin of your board, with a button that connects it to ground. Ask Muse in the chat to add 2 to the
+counter: Muse sends `{"by": 2}` to `demo.count`, the block runs on your device, and Muse gets `{"count": 2, "ok": true}`.
 
-It works inside a firmware made with Meta's [Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk), called "the SDK"
-below. To try it, build [the example](example/README.md), a firmware for the M5Stack Chain DualKey, the one board it has run
-on. This is an unofficial project, not made or endorsed by Meta.
+It works inside an ESP32 firmware made with Meta's [Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk), called "the
+SDK" below. To try it on a board, start with [the example](example/README.md). This is an unofficial project, not made or
+endorsed by Meta.
 
 ## What it does, and what it leaves to others
 
@@ -50,9 +49,9 @@ Muse.command(name, description, required: {}, optional: {}, timeout_ms: 10_000) 
 
 | | |
 |---|---|
-| `name` | what Muse calls, such as `"demo.count"`. Each command needs its own name, different from those of the SDK's commands |
+| `name` | what Muse calls, such as `"demo.count"`. Start it with a prefix of your own: the SDK has commands too, such as `device.health`, and two commands cannot share a name |
 | `description` | tells Muse what the command does and what it returns. Muse chooses commands by it, so write it for a reader |
-| `required:`, `optional:` | the arguments that Muse must send and those it may send, as names and types: `{ "by" => "integer" }` |
+| `required:`, `optional:` | the arguments that Muse must send and those it may send, as names and types: `{ "by" => "integer", "label" => "string" }` |
 | `timeout_ms:` | how long the block may take before Muse gets an error |
 
 Define your commands first and end the program with `Muse.run`. It waits for calls and never returns.
@@ -83,8 +82,7 @@ RAM: a restart sets it back.
 The program goes on after all of these. Commands run one at a time, so keep blocks short: the next call waits until your
 block returns, and a timeout does not stop a block.
 
-An error outside the blocks ends the program, and its commands time out from then on. The component in `example/` writes
-the reason to the log, on a line that starts with `muse_ruby: the program ended:`.
+An error outside the blocks ends the program, and its commands time out from then on.
 
 ### Limits
 
@@ -93,8 +91,8 @@ the reason to the log, on a line that starts with `muse_ruby: the program ended:
 
 ## Put it into your firmware
 
-The quickest start is a copy of [`example/`](example/README.md) with your own `app.rb` and the settings of your board. In a
-firmware of your own, these are the parts to connect:
+The quickest start is [`example/`](example/README.md), with your own `app.rb` and the settings of your board. In a firmware
+of your own, these are the parts to connect:
 
 1. **PicoRuby.** Add this mrbgem to the build configuration with `conf.gem gemdir: "path/to/picoruby-muse"`. It needs the
    mruby VM, not mruby/c, and brings in `mruby-task` and `picoruby-machine`. Add `picoruby-require` for `require`, and the
