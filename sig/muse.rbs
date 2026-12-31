@@ -6,5 +6,7 @@ module Muse
   type json = nil | bool | Integer | Float | String | Symbol | Array[json] | Hash[String | Symbol, json]
 
   def self.command: (String name, String description, ?required: types, ?optional: types, ?timeout_ms: Integer) { (Hash[String, json] params) -> Hash[String | Symbol, json] } -> nil
+  def self.connected?: () -> bool
+  def self.say: (String text) -> bool
   def self.run: () -> bot
 end

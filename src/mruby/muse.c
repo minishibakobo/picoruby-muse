@@ -210,6 +210,20 @@ mrb_s__fail(mrb_state *mrb, mrb_value self)
   return mrb_bool_value(MUSE_fail((int)slot, code, message));
 }
 
+static mrb_value
+mrb_s_connected_p(mrb_state *mrb, mrb_value self)
+{
+  return mrb_bool_value(MUSE_connected());
+}
+
+static mrb_value
+mrb_s_say(mrb_state *mrb, mrb_value self)
+{
+  const char *text;
+  mrb_get_args(mrb, "z", &text);
+  return mrb_bool_value(MUSE_say(text));
+}
+
 void
 mrb_picoruby_muse_gem_init(mrb_state *mrb)
 {
@@ -219,6 +233,8 @@ mrb_picoruby_muse_gem_init(mrb_state *mrb)
   mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_take), mrb_s__take, MRB_ARGS_NONE());
   mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_reply), mrb_s__reply, MRB_ARGS_REQ(2));
   mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_fail), mrb_s__fail, MRB_ARGS_REQ(3));
+  mrb_define_module_function_id(mrb, module_Muse, MRB_SYM_Q(connected), mrb_s_connected_p, MRB_ARGS_NONE());
+  mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(say), mrb_s_say, MRB_ARGS_REQ(1));
 }
 
 void

@@ -25,6 +25,8 @@ void MUSE_ready(void);
 bool MUSE_take(muse_request_t *request);
 bool MUSE_reply(int slot, cJSON *payload);
 bool MUSE_fail(int slot, const char *code, const char *message);
+bool MUSE_connected(void);
+bool MUSE_say(const char *text);
 
 /* SDK's session task. */
 typedef void (*muse_command_visitor_t)(void *context, const char *name, const char *description,

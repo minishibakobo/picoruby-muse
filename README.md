@@ -89,6 +89,23 @@ An error outside the blocks ends the program, and its commands time out from the
 - 8 commands, with 1,536 bytes of names, descriptions and types in all. One more raises `Muse::Error`.
 - 8 calls at a time, waiting or running. Muse gets a "busy" error for more.
 
+## Send a message to Muse
+
+`Muse.say` puts a message into your Muse chat from the device, so a button, a sensor or anything else your program notices
+can start the conversation:
+
+```ruby
+sleep_ms 100 until Muse.connected?
+Muse.say("The watering can is empty.")
+```
+
+| | |
+|---|---|
+| `Muse.say(text)` | sends `text` to your chat with Muse. Returns `true` once the message is on its way, and `false` if it cannot be sent, for example while the device is not connected |
+| `Muse.connected?` | whether the device is connected to Muse now |
+
+Muse answers in the chat; the answer does not come back to your program. Keep the text under 3 KB.
+
 ## Put it into your firmware
 
 The quickest start is [`example/`](example/README.md), with your own `app.rb` and the settings of your board. In a firmware

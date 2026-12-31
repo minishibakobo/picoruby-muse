@@ -7,6 +7,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
+#include <identity.h>
 #include <noise_control.h>
 
 // link.register holds every command in 8 KB, the SDK's own included.
@@ -298,4 +299,37 @@ MUSE_invoke(const char *command, const cJSON *params, uint64_t generation, const
     noise_ctrl_send_command_result(generation, request_id, error_result("busy", "too many Ruby commands are waiting"));
   }
   return true;
+}
+
+bool
+MUSE_connected(void)
+{
+  return noise_ctrl_session_live() != 0;
+}
+
+static void
+on_said(void *context, int status, const uint8_t *data, size_t length, bool end)
+{
+  if (status > 0) ESP_LOGI(TAG, "Muse.say: HTTP %d", status);
+  else if (status < 0) ESP_LOGW(TAG, "Muse.say: the request ended: %d", status);
+}
+
+bool
+MUSE_say(const char *text)
+{
+  static const char *const headers[] = { "Content-Type", "application/json", NULL };
+  const char *node = identity_paired_node_id();
+  if (!node[0]) return false;
+  cJSON *message = cJSON_CreateObject();
+  cJSON_AddStringToObject(message, "node_id", node);
+  cJSON_AddStringToObject(message, "message", text);
+  cJSON_AddStringToObject(message, "output_modality", "text");
+  char *body = cJSON_PrintUnformatted(message);
+  cJSON_Delete(message);
+  if (!body) return false;
+  int64_t id = noise_ctrl_req_open("POST", "/chat/stream", headers, false, on_said, NULL);
+  bool sent = id && noise_ctrl_req_send(id, body, strlen(body), true, 200);
+  if (id && !sent) noise_ctrl_req_cancel(id);
+  cJSON_free(body);
+  return sent;
 }
