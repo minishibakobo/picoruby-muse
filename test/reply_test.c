@@ -1,5 +1,6 @@
 /* Checks src/reply.c on the computer: cc test/reply_test.c src/reply.c */
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../include/muse_reply.h"
@@ -371,7 +372,7 @@ one_after_another(void)
   TEXT("Two");
   DONE(3000);
 
-  begin("one answer to us and somebody else, and then one to us alone");
+  begin("one answer to us and somebody else, and then one to us in another chat");
   said();
   USER("other");
   START("r1");
@@ -380,13 +381,37 @@ one_after_another(void)
   REPLY("r1", "For both");
   TEXT("");
   NOT_DONE(100000);
-  ask("two");
-  USER("two");
+  muse_replies_ask(replies, "c2");
+  CHECK(muse_replies_acknowledge(replies, "{\"message_id\":\"two\"}", 20));
+  muse_replies_reopen(replies);
+  event("delta.message_start", "\"message_id\":\"r3\",\"session_id\":\"c1\"", 0);
+  event("delta.text_append", "\"message_id\":\"r3\",\"text\":\"No\",\"session_id\":\"c1\"", 0);
+  event("agent.status", "\"activity_code\":\"working\",\"is_thread\":true,\"session_id\":\"c2\"", 0);
   START("r2");
   PIECE("r2", "Two");
   END("r2");
   TEXT("Two");
-  DONE(3000);
+  NOT_DONE(100000);
+  event("agent.status", "\"activity_code\":\"idle\",\"is_thread\":true,\"session_id\":\"c2\"", 0);
+  DONE(500);
+
+  begin("an answer that tells no message leaves those before it open");
+  said();
+  USER("other");
+  START("r1");
+  PIECE("r1", "One");
+  END("r1");
+  STORED("r1b", "note", "One");
+  ask("two");
+  USER("two");
+  START("r2");
+  PIECE("r2", "For the other");
+  END("r2");
+  TEXT("");
+  STORED("r2", "other", "For the other");
+  TEXT("");
+  STORED("r3", "two", "Two");
+  TEXT("Two");
 
   begin("somebody else waits for an answer when we ask");
   said();
@@ -508,33 +533,48 @@ sizes(void)
   CHECK(!muse_replies_acknowledge(replies, "{\"ok\":true}", 11));
 }
 
+/* The same numbers on every computer, unlike rand(). */
+static uint32_t chance;
+
+static int
+pick(int below)
+{
+  chance ^= chance << 13;
+  chance ^= chance >> 17;
+  chance ^= chance << 5;
+  return (int)(chance % (uint32_t)below);
+}
+
 /* Muse answers a question of this program and several of others in any order and at the same time, and at times an event names
    no question. Then comes the next one of this program, while others still wait. Each text is the letter of its question, so a wrong letter is an answer that went astray. */
 static void
 any_order(void)
 {
-  enum { ALL = 5, TURNS = 4 };
+  enum { ALL = 5, TURNS = 4, RUNS = 30000 };
   static const char *const texts[] = { "aaa", "bbb", "ccc", "ddd", "eee" };
-  for (int run = 0; run < 3000; run++) {
+  int strays = 0;
+  for (int run = 0; run < RUNS; run++) {
     struct { int parts, step; bool seen; } all[ALL] = { 0 };
-    char ids[ALL][16], payload[160], json[40];
-    srand((unsigned)run);
+    char ids[ALL][24], payload[160], json[40];
+    chance = (uint32_t)run * 2654435761u + 1;
     begin("any order");
+    int failures_before = failures;
     bool returned = false, working = false;
+    int more = 0;
     for (int i = 0; i < ALL; i++) {
-      all[i].parts = 1 + rand() % 3;
+      all[i].parts = 1 + pick(3);
       snprintf(ids[i], sizeof(ids[i]), "u%d-0", i);
     }
     /* Number 0 is ours. */
     for (int turn = 0; turn < TURNS;) {
-      int i = rand() % ALL;
-      if (!returned && rand() % 3 == 0) {
+      int i = pick(ALL);
+      if (!returned && pick(3) == 0) {
         int length = snprintf(json, sizeof(json), "{\"message_id\":\"%s\"}", ids[0]);
         CHECK(muse_replies_acknowledge(replies, json, (size_t)length));
         returned = true;
       }
       if (!all[i].seen) {
-        if (rand() % 4) continue;
+        if (pick(4)) continue;
         snprintf(payload, sizeof(payload), "\"message_id\":\"%s\"", ids[i]);
         event("message.user", payload, 0);
         all[i].seen = true;
@@ -546,7 +586,7 @@ any_order(void)
         working = true;
         int step = all[i].step++;
         int used = snprintf(payload, sizeof(payload), "\"message_id\":\"r%s\"", ids[i]);
-        if (stored || rand() % 4 == 0) used += snprintf(payload + used, sizeof(payload) - (size_t)used, ",\"reply_to_message_id\":\"%s\"", ids[i]);
+        if (stored || pick(4) == 0) used += snprintf(payload + used, sizeof(payload) - (size_t)used, ",\"reply_to_message_id\":\"%s\"", ids[i]);
         if (step > 0 && step <= all[i].parts) snprintf(payload + used, sizeof(payload) - (size_t)used, ",\"text\":\"%c\"", 'a' + i);
         if (stored) snprintf(payload + used, sizeof(payload) - (size_t)used, ",\"display_text\":\"%.*s\"", all[i].parts, texts[i]);
         event(step == 0 ? "delta.message_start" : stored ? "message.assistant" : step > all[i].parts ? "delta.message_done" : "delta.text_append", payload, 0);
@@ -555,25 +595,27 @@ any_order(void)
       for (const char *c = text; *c; c++) CHECK(*c == 'a');
       bool open = false;
       for (int q = 0; q < ALL; q++) open |= all[q].seen && all[q].step <= all[q].parts + 2;
-      if (!open && rand() % 2) {
+      if (!open && pick(2)) {
         REST(0);
         working = false;
       }
       /* Somebody else has more to say. */
-      if (i > 0 && all[i].step > all[i].parts + 2 && rand() % 4 == 0) {
+      if (i > 0 && all[i].step > all[i].parts + 2 && pick(4) == 0) {
         all[i].step = 0;
         all[i].seen = false;
-        snprintf(ids[i], sizeof(ids[i]), "u%d-%d", i, rand());
+        snprintf(ids[i], sizeof(ids[i]), "u%d-%d", i, ++more);
       }
       if (all[0].step <= all[0].parts + 2 || !returned) continue;
       CHECK((int)muse_replies_text(replies, text, &cut) == all[0].parts && !cut);
       all[0].step = 0;
       all[0].seen = returned = false;
-      all[0].parts = 1 + rand() % 3;
+      all[0].parts = 1 + pick(3);
       snprintf(ids[0], sizeof(ids[0]), "u0-%d", ++turn);
       muse_replies_ask(replies, "");
     }
+    strays += failures > failures_before;
   }
+  if (strays) printf("%d of %d orders went wrong\n", strays, RUNS);
 }
 
 int

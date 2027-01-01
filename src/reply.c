@@ -699,23 +699,19 @@ muse_replies_reopen(muse_replies_t *replies)
   replies->seq_user = replies->seq_stored = replies->seq_live = 0;
 }
 
-/* Muse can answer several messages of the user with one of its own, and need not say that it is at rest. So an answer that is
-   done and does not tell its message counts for every one before it. */
+/* Muse need not say that it is at rest, so a message of the user whose answer is done counts as answered. An answer that does
+   not tell its message settles nothing: the ones before it can still get theirs. */
 void
 muse_replies_ask(muse_replies_t *replies, const char *chat)
 {
-  int answered = 0;
   for (int i = 0; i < replies->user_count; i++) {
     user_t *user = &replies->users[i];
     if (is_question(replies, user->id)) user->rested = true;
     for (int j = 0; j < replies->count; j++) {
       const message_t *message = &replies->messages[j];
-      if (!message->done || user->id != (message->parent ? message->parent : message->after)) continue;
-      user->rested = true;
-      if (!message->parent && !message->sure) answered = i;
+      if (message->done && user->id == (message->parent ? message->parent : message->sure ? message->after : 0)) user->rested = true;
     }
   }
-  for (int i = 0; i < answered; i++) replies->users[i].rested = true;
   for (int i = 0; i < replies->count; i++) {
     message_t *message = &replies->messages[i];
     clear(message);
