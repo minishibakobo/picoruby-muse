@@ -159,8 +159,8 @@ answer can still be in the chat.
   it still sends. The block may say the next thing once the answer is whole.
 - You get answers to your own message, not to what you or others write in the chat. If two messages come at the same moment,
   a part can belong to the other one.
-- An answer counts as whole when Muse has been quiet for 3 seconds after it, so it comes that much later than in the chat.
-- On a board without PSRAM, answers can end in `:too_long`, and the device then connects again.
+- The block gets the whole answer about half a second after Muse is done. If Muse does not tell that it is done, that is after
+  3 quiet seconds.
 
 ## Test your program
 
@@ -219,7 +219,8 @@ of your own, these are the parts to connect:
    registers its commands, call `MUSE_each_command` and add each one to the SDK's list. When it gets a command, call
    `MUSE_invoke`, which queues the call and returns at once, or returns false for a command that is not Ruby's. Both are in
    [`include/picoruby_muse.h`](include/picoruby_muse.h). `Muse.say` needs the SDK's `CONFIG_HOMEHUB_DAEMON_REQUESTS`, which is
-   on by default.
+   on by default. Without PSRAM, the SDK's session also needs larger buffers for the answers, or they end in `:too_long`:
+   [`muse_ruby.h`](example/components/muse_ruby/integration/muse_ruby.h) of the example chooses them.
 4. **The VM.** Start it in a FreeRTOS task of its own, and run your program there. The blocks run on that task.
 
 [`example/components/muse_ruby`](example/components/muse_ruby) does 2, 3 and 4, and

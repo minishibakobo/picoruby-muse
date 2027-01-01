@@ -5,7 +5,8 @@
 
 #define MAX_LINE (24 * 1024)
 #define MAX_MESSAGES 8
-#define QUIET_MS 3000
+#define QUIET_MS 3000       /* after the last message, when Muse does not say that it is at rest */
+#define REST_MS 500         /* after Muse said so, for a correction that comes late */
 #define ROW_PREFIX "assistant-msg-"
 #define WIDGET "[[hatch_widget:"
 
@@ -36,7 +37,8 @@ struct muse_reply {
   size_t kept;      /* bytes of text in all messages */
   bool dropped;     /* an answer of more messages than fit */
   bool busy;
-  bool finished;    /* Muse said that its work on this message is over */
+  message_id_t over;  /* the message that Muse said its work is over for */
+  message_id_t rest;  /* the newest message of the user when Muse went to rest */
   bool skipped;
   bool skipping;
   char *line;
@@ -349,10 +351,27 @@ read_transcript(muse_reply_t *reply, message_t *message, json_t transcript)
 
 /* ---- Whose message ---- */
 
+static message_t *
+find(const muse_reply_t *reply, message_id_t id)
+{
+  for (int i = 0; i < reply->count; i++) {
+    if (reply->messages[i].id == id) return (message_t *)&reply->messages[i];
+  }
+  return NULL;
+}
+
 static bool
 is_ours(const muse_reply_t *reply, message_id_t id)
 {
   return id && (id == reply->ours[0] || id == reply->ours[1]);
+}
+
+/* Our message, or a part of its answer. */
+static bool
+is_related(const muse_reply_t *reply, message_id_t id)
+{
+  const message_t *message = find(reply, id);
+  return is_ours(reply, id) || (message && message->owner == OURS);
 }
 
 /* A message that names none answers the user's message before it, which the events do not promise: one that names
@@ -369,15 +388,6 @@ decide(muse_reply_t *reply, message_t *message)
   if (owner == FOREIGN) clear(reply, message);
   if (owner != message->owner) reply->version++;
   message->owner = owner;
-}
-
-static message_t *
-find(muse_reply_t *reply, message_id_t id)
-{
-  for (int i = 0; i < reply->count; i++) {
-    if (reply->messages[i].id == id) return &reply->messages[i];
-  }
-  return NULL;
 }
 
 static message_t *
@@ -407,6 +417,7 @@ typedef struct {
   uint64_t seq;
   message_id_t message_id, id, reply_to, parent;
   bool ready;
+  bool thread;      /* of a side chat */
   json_t display_text, transcript, content, text, status, activity;
 } event_t;
 
@@ -429,6 +440,7 @@ read_members(event_t *event, json_t json, json_t *payload)
     else if (strcmp(key, "reply_to_message_id") == 0) event->reply_to = id_of(value);
     else if (strcmp(key, "parent_message_id") == 0) event->parent = id_of(value);
     else if (strcmp(key, "display_text_ready") == 0) event->ready = !is(&value, 'f');
+    else if (strcmp(key, "is_thread") == 0) event->thread = is(&value, 't');
     else if (strcmp(key, "display_text") == 0) event->display_text = value;
     else if (strcmp(key, "transcript") == 0) event->transcript = value;
     else if (strcmp(key, "content") == 0) event->content = value;
@@ -447,24 +459,26 @@ any(json_t json, const char *const *words)
   return false;
 }
 
+/* Most of these name no message: then they are of whatever Muse does in this chat. */
 static void
 on_status(muse_reply_t *reply, const event_t *event, message_id_t parent, int64_t now_ms)
 {
-  static const char *const over[] = { "completed", "failed", "errored", "cancelled", "canceled", NULL };
-  static const char *const idle[] = { "online", "idle", "", NULL };
-  message_t *message = parent ? find(reply, parent) : event->message_id ? find(reply, event->message_id) : NULL;
-  bool linked = is_ours(reply, parent) || is_ours(reply, event->message_id) || (message && message->owner == OURS);
-  if (parent && !linked) return;
-  bool busy = reply->busy;
-  bool finished = any(event->status, over);
-  if (is_string(event->activity)) busy = !any(event->activity, idle) && !any(event->activity, over);
-  else if (is_string(event->status)) busy = !finished && !any(event->status, idle);
-  if (linked && strcmp(event->event, "task.status") == 0 && is_string(event->status)) {
-    reply->finished = finished;
-    if (finished) busy = false;
-  }
-  if (linked || busy != reply->busy) reply->changed_ms = now_ms;
+  static const char *const ended[] = { "completed", "failed", "errored", "cancelled", "canceled", NULL };
+  static const char *const resting[] = { "online", "idle", "", NULL };
+  message_id_t about = parent ? parent : event->message_id;
+  bool related = is_related(reply, about);
+  /* Until Muse returned the id of our message, it can still be ours. */
+  if (!related && (event->thread || (parent && reply->acknowledged))) return;
+  json_t state = is_string(event->activity) ? event->activity : event->status;
+  if (!is_string(state)) return;
+  bool end = any(event->status, ended);
+  bool task = strcmp(event->event, "task.status") == 0;
+  bool busy = !any(state, resting) && !any(state, ended) && !(task && end);
+  if (related || busy != reply->busy) reply->changed_ms = now_ms;
   reply->busy = busy;
+  if (busy) reply->over = reply->rest = 0;
+  else if (task && end && about) reply->over = about;
+  else if (!task && !parent) reply->rest = reply->user;
 }
 
 static void
@@ -519,7 +533,10 @@ on_event(muse_reply_t *reply, const char *line, size_t length, int64_t now_ms)
   reply->changed_ms = now_ms;
   reply->version++;
 
-  if (start) return;
+  if (start) {
+    reply->over = reply->rest = 0;
+    return;
+  }
   if (piece) {
     if (!message->done) append(reply, message, is_string(event.text) ? event.text : event.content);
     return;
@@ -588,6 +605,27 @@ muse_reply_acknowledge(muse_reply_t *reply, const char *text, size_t length)
   return true;
 }
 
+/* Whether the beginning of a line already tells that it is of no use: the event comes first. So a large one, such as the
+   list of approvals that the events start with, takes no memory. */
+static bool
+useless(const char *line, size_t length)
+{
+  static const char *const used[] = { "message.", "delta.", "agent.status", "task.status", NULL };
+  json_t json = { line, line + length }, value;
+  char key[24], event[24];
+  if (!take(&json, '{')) return false;
+  json_t at = json;
+  if (!skip_string(&json) || !take(&json, ':')) return false;
+  name(at, key, sizeof(key));
+  value = json;
+  if (strcmp(key, "event") || !skip_string(&json)) return false;
+  name(value, event, sizeof(event));
+  for (const char *const *word = used; *word; word++) {
+    if (strncmp(event, *word, strlen(*word)) == 0) return false;
+  }
+  return true;
+}
+
 static void
 drop_line(muse_reply_t *reply)
 {
@@ -605,12 +643,19 @@ muse_reply_feed(muse_reply_t *reply, const char *data, size_t length, int64_t no
     if (newline && !reply->line && !reply->skipping) {
       on_event(reply, data, part, now_ms);
     }
+    else if (part && !reply->line && !reply->skipping && useless(data, part)) {
+      reply->skipping = true;
+    }
     else if (part && !reply->skipping) {
       char *line = reply->line_length + part <= MAX_LINE ? realloc(reply->line, reply->line_length + part) : NULL;
       if (line) {
         memcpy(line + reply->line_length, data, part);
         reply->line = line;
         reply->line_length += part;
+        if (useless(line, reply->line_length)) {
+          drop_line(reply);
+          reply->skipping = true;
+        }
       }
       else {
         drop_line(reply);
@@ -639,8 +684,11 @@ muse_reply_complete(const muse_reply_t *reply, int64_t now_ms, bool at_end)
     if (!message->done) return false;
     if (message->length) answered = true;
   }
-  if (reply->finished && (answered || at_end || now_ms - reply->changed_ms >= QUIET_MS)) return true;
-  return answered && !reply->busy && (at_end || now_ms - reply->changed_ms >= QUIET_MS);
+  if (reply->busy) return false;
+  bool over = is_related(reply, reply->over);
+  if (!answered && !over) return false;
+  if (at_end || (answered && over)) return true;
+  return now_ms - reply->changed_ms >= (answered && is_ours(reply, reply->rest) ? REST_MS : QUIET_MS);
 }
 
 /* Leaves out the marks of widgets, which only the app can show, with the space before each. */

@@ -25,8 +25,8 @@ bool muse_reply_acknowledge(muse_reply_t *reply, const char *json, size_t length
 /* The next bytes of the events, one JSON object a line, in pieces of any size. */
 void muse_reply_feed(muse_reply_t *reply, const char *data, size_t length, int64_t now_ms);
 
-/* Whether the answer is whole. Muse does not say so of each answer: with its messages done and Muse not at work, it is
-   whole after a few quiet seconds, or at once when the events are at their end. */
+/* Whether the answer is whole: its messages are done and Muse is not at work. That is known soon after Muse says that it
+   is at rest, and without that after a few quiet seconds, or when the events are at their end. */
 bool muse_reply_complete(const muse_reply_t *reply, int64_t now_ms, bool at_end);
 
 /* The answer so far, up to MUSE_REPLY_TEXT bytes and a NUL. Returns its length. */

@@ -488,7 +488,11 @@ MUSE_ask(const char *text, bool partial, uint32_t timeout_ms)
 bool
 MUSE_take_answer(muse_answer_t *answer)
 {
-  if (!asked.reply) return false;
+  if (!asked.reply) {
+    free(asked.text);
+    asked.text = NULL;
+    return false;
+  }
   take_lock();
   int64_t now = now_ms();
   // A connection that is lost after the whole answer takes nothing from it.

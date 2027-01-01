@@ -274,9 +274,9 @@ work(void)
   NOT_DONE(50000);
   STORED("r2", "note", "Found.");
   event("agent.status", "\"activity_code\":\"idle\"", 60000);
-  NOT_DONE(62999);
-  event("agent.status", "\"activity_code\":\"idle\"", 62999);
-  DONE(63000);
+  NOT_DONE(60499);
+  event("agent.status", "\"activity_code\":\"idle\"", 60499);
+  DONE(60500);
   TEXT("I will look.\n\nFound.");
 
   begin("Muse says that the work is over");
@@ -287,6 +287,44 @@ work(void)
   NOT_DONE(100000);
   event("task.status", "\"status\":\"completed\",\"reply_to_message_id\":\"note\"", 0);
   DONE(0);
+
+  begin("the main chat, where nothing names our message");
+  for (int late = 0; late < 2; late++) {
+    if (late) begin("the main chat, and Muse returns the message id last");
+    event("task.status", "\"status\":\"running\"", 0);
+    event("message.user", "\"message_id\":\"note\"", 0);
+    if (!late) acknowledge();
+    event("agent.status", "\"activity_code\":\"thinking\"", 0);
+    START("r1");
+    event("delta.text_append", "\"message_id\":\"r1\",\"parent_message_id\":\"r1\",\"text\":\"Four.\"", 0);
+    END("r1");
+    NOT_DONE(100000);
+    event("task.status", "\"status\":\"completed\"", 1000);
+    if (!late) NOT_DONE(3999);
+    event("agent.status", "\"activity_code\":\"idle\"", 1100);
+    if (late) acknowledge();
+    NOT_DONE(1499);
+    DONE(1500);
+    TEXT("Four.");
+  }
+
+  begin("Muse goes back to work after a rest");
+  said();
+  STORED("r1", "note", "One");
+  event("agent.status", "\"activity_code\":\"idle\"", 0);
+  event("agent.status", "\"activity_code\":\"working\"", 100);
+  NOT_DONE(100000);
+  event("agent.status", "\"activity_code\":\"idle\"", 200);
+  START("r2");
+  NOT_DONE(100000);
+
+  begin("a rest before our message, and work in a side chat");
+  event("agent.status", "\"activity_code\":\"idle\"", 0);
+  said();
+  STORED("r1", "note", "One");
+  event("agent.status", "\"activity_code\":\"working\",\"is_thread\":true", 0);
+  NOT_DONE(2999);
+  DONE(3000);
 
   begin("the work is over without an answer");
   said();
@@ -322,6 +360,19 @@ sizes(void)
   STORED("r2", "note", "abcdef");
   CHECK(muse_reply_text(reply, text, &cut) == 4096 && cut);
   CHECK(strcmp(text + 4090, "\n\nabcd") == 0);
+
+  begin("a long event of no use");
+  said();
+  memset(payload, 'x', sizeof(payload));
+  memcpy(payload, "\"a\":\"", 5);
+  payload[sizeof(payload) - 2] = '"';
+  payload[sizeof(payload) - 1] = '\0';
+  feed("{\"event\":\"approvals.snapshot\",\"payload\":{", 41, 0);
+  feed(payload, strlen(payload), 0);
+  feed("}}\n", 3, 0);
+  CHECK(!muse_reply_skipped(reply));
+  STORED("r1", "note", "Yes");
+  TEXT("Yes");
 
   begin("an event that is too long, and then the reply");
   said();

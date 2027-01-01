@@ -111,6 +111,8 @@ picorake flash
 The Wi-Fi password and the token stay in the board's flash. Before you give the board away, erase them with
 `picorake flash:erase_all`.
 
+To check the answers of Muse on your board, follow [CHECK.md](CHECK.md).
+
 ## Use another board
 
 This example has run on the DualKey only. For another board, change these files:
