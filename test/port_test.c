@@ -12,6 +12,7 @@ static cJSON *cJSON_AddObjectToObject(cJSON *object, const char *name) { return 
 int64_t clock_us;
 int locked;
 static int failures;
+static int scene;               /* in the ids, so that none comes twice */
 static const char *title;
 
 static void
@@ -31,6 +32,7 @@ typedef struct {
   void *context;
   char path[24];
   char said[40];
+  char session[40];             /* the side chat, or "" for the main chat */
   bool returned;
   int64_t at_ms;
 } request_t;
@@ -81,8 +83,9 @@ noise_ctrl_req_send(int64_t id, const void *data, size_t length, bool end, int w
 {
   assert(!locked);
   cJSON *body = cJSON_ParseWithLength(data, length);
-  const cJSON *message = cJSON_GetObjectItem(body, "message");
+  const cJSON *message = cJSON_GetObjectItem(body, "message"), *session = cJSON_GetObjectItem(body, "session_id");
   if (message) snprintf(sdk[id - 16].said, sizeof(sdk[0].said), "%s", message->valuestring);
+  if (session) snprintf(sdk[id - 16].session, sizeof(sdk[0].session), "%s", session->valuestring);
   cJSON_Delete(body);
   return true;
 }
@@ -101,71 +104,135 @@ give(request_t *request, int status, const char *data, bool end)
   request->callback(request->context, status, (const uint8_t *)data, strlen(data), end);
 }
 
-/* ---- Muse, in the main chat: no event names the message that it answers, and none says that it is at rest ---- */
+/* ---- Muse. In the main chat, no event names the message that it answers, and none says that it is at rest. A side chat is
+   made by its first message, and nobody can listen to it before ---- */
 
 enum { ANSWER_MS = 2000, MOST = 40 };
 
 static struct {
   char said[40];
+  char session[40];
   int64_t at_ms;
   bool answered;
 } chat[MOST];
 static int chat_count;
 static int replied;
+static int64_t replied_ms;      /* when the last answer ended */
+static enum {
+  TOGETHER,                     /* all that waits in a chat gets one answer: "a+b" to a and b */
+  IN_TURN,                      /* one after the other, and the next one is not begun before */
+  EACH,                         /* each when it is ready, whatever came before */
+  LAST_FIRST,                   /* the last message that waits in the chat comes first */
+} way;
 static bool says_rest;          /* it tells when it is at rest */
 static bool names;              /* the stored message names the message that it answers */
 static const char *silent;      /* a message that it does not answer */
-static const char *slow;        /* a message that it answers after 30 seconds */
+static const char *slow;        /* a message that takes slow_ms */
+static int slow_ms;
+static const char *removed;     /* a side chat that the user deleted */
+
+static bool
+is_made(const char *session)
+{
+  if (!session[0]) return true;
+  for (int i = 0; i < chat_count; i++) {
+    if (strcmp(chat[i].session, session) == 0) return true;
+  }
+  return false;
+}
 
 static void
-event(const char *name, const char *payload)
+event(const char *session, const char *name, const char *payload)
 {
   char line[400];
-  snprintf(line, sizeof(line), "{\"type\":\"event\",\"event\":\"%s\",\"payload\":{%s}}\n", name, payload);
+  snprintf(line, sizeof(line), "{\"type\":\"event\",\"event\":\"%s\",\"payload\":{%s%s}}\n", name, payload, session[0] ? ",\"is_thread\":true" : "");
   for (int i = 0; i < opened; i++) {
-    if (sdk[i].open && strcmp(sdk[i].path, "/chat/subscribe") == 0) give(&sdk[i], sdk[i].returned ? 0 : 200, line, false), sdk[i].returned = true;
+    if (!sdk[i].open || strcmp(sdk[i].path, "/chat/subscribe") || strcmp(sdk[i].session, session)) continue;
+    int status = sdk[i].returned ? 0 : 200;
+    sdk[i].returned = true;
+    give(&sdk[i], status, line, false);
   }
 }
 
 static void
-hear(const char *said)
+hear(const char *said, const char *session)
 {
   char payload[80];
   snprintf(chat[chat_count].said, sizeof(chat[0].said), "%s", said);
+  snprintf(chat[chat_count].session, sizeof(chat[0].session), "%s", session);
   chat[chat_count].at_ms = clock_ms();
   chat[chat_count].answered = false;
-  snprintf(payload, sizeof(payload), "\"message_id\":\"m-%s\"", said);
+  snprintf(payload, sizeof(payload), "\"message_id\":\"m%d-%s\"", scene, said);
   chat_count++;
-  event("message.user", payload);
+  event(session, "message.user", payload);
 }
 
-/* All that waits gets one answer: "a+b" to a and b. */
 static void
-answer_all(void)
+phone(const char *said)
 {
-  char text[200] = "", payload[400];
-  const char *last = NULL;
-  for (int i = 0; i < chat_count; i++) {
-    if (chat[i].answered || (silent && strcmp(chat[i].said, silent) == 0)) continue;
-    int64_t takes = slow && strcmp(chat[i].said, slow) == 0 ? 30000 : ANSWER_MS;
-    if (!last && clock_ms() - chat[i].at_ms < takes) continue;
-    chat[i].answered = true;
-    if (last) strcat(text, "+");
-    last = chat[i].said;
-    strcat(text, last);
-  }
-  if (!last) return;
+  hear(said, "");
+}
+
+static void
+give_answer(int last, const char *text)
+{
+  char payload[400], parent[60];
+  const char *session = chat[last].session;
+  snprintf(parent, sizeof(parent), "m%d-%s", scene, chat[last].said);
   replied++;
+  replied_ms = clock_ms();
   snprintf(payload, sizeof(payload), "\"message_id\":\"r%d\"", replied);
-  event("delta.message_start", payload);
+  event(session, "delta.message_start", payload);
   snprintf(payload, sizeof(payload), "\"message_id\":\"r%d\",\"text\":\"%s\"", replied, text);
-  event("delta.text_append", payload);
+  event(session, "delta.text_append", payload);
   snprintf(payload, sizeof(payload), "\"message_id\":\"r%d\"", replied);
-  event("delta.message_done", payload);
+  event(session, "delta.message_done", payload);
   snprintf(payload, sizeof(payload), "\"message_id\":\"assistant-msg-r%d\",\"display_text\":\"%s\"%s%s%s", replied, text,
-           names ? ",\"reply_to_message_id\":\"m-" : "", names ? last : "", names ? "\"" : "");
-  event("message.assistant", payload);
-  if (says_rest) event("agent.status", "\"activity_code\":\"idle\"");
+           names ? ",\"reply_to_message_id\":\"" : "", names ? parent : "", names ? "\"" : "");
+  event(session, "message.assistant", payload);
+  if (says_rest) event(session, "agent.status", "\"activity_code\":\"idle\"");
+}
+
+static bool
+is_waiting(int i)
+{
+  return !chat[i].answered && !(silent && strcmp(chat[i].said, silent) == 0);
+}
+
+static bool
+is_ready(int i)
+{
+  int64_t from = chat[i].at_ms;
+  if ((way == IN_TURN || way == LAST_FIRST) && replied_ms > from) from = replied_ms;
+  return clock_ms() - from >= (slow && strcmp(chat[i].said, slow) == 0 ? slow_ms : ANSWER_MS);
+}
+
+static void
+answer_chat(void)
+{
+  for (int i = 0; i < chat_count; i++) {
+    if (!is_waiting(i)) continue;
+    int last = i;
+    char text[200];
+    if (way == LAST_FIRST) {
+      for (int j = i + 1; j < chat_count; j++) {
+        if (is_waiting(j) && strcmp(chat[j].session, chat[i].session) == 0) last = j;
+      }
+    }
+    if (!is_ready(last)) {
+      if (way == IN_TURN || way == LAST_FIRST) return;
+      continue;
+    }
+    chat[last].answered = true;
+    snprintf(text, sizeof(text), "%s", chat[last].said);
+    for (int j = i + 1; way == TOGETHER && j < chat_count; j++) {
+      if (!is_waiting(j) || strcmp(chat[j].session, chat[i].session)) continue;
+      chat[j].answered = true;
+      last = j;
+      strcat(strcat(text, "+"), chat[j].said);
+    }
+    give_answer(last, text);
+  }
 }
 
 /* ---- The program, which polls as Muse.run does ---- */
@@ -199,14 +266,17 @@ wait_ms(int ms)
     clock_us += 10000;
     for (int r = 0; r < opened; r++) {
       request_t *request = &sdk[r];
-      if (!request->open || request->returned || strcmp(request->path, "/chat/stream") || clock_ms() - request->at_ms < 100) continue;
+      if (!request->open || request->returned || clock_ms() - request->at_ms < 100) continue;
+      bool listens = strcmp(request->path, "/chat/subscribe") == 0;
+      if (listens && is_made(request->session)) continue;
       char json[80];
+      int status = listens || (removed && strcmp(request->session, removed) == 0) ? 404 : refused_status ? refused_status : 200;
       request->returned = true;
-      snprintf(json, sizeof(json), "{\"ok\":true,\"result\":{\"message_id\":\"m-%s\"}}", request->said);
-      if (!refused_status) hear(request->said);
-      give(request, refused_status ? refused_status : 200, json, true);
+      snprintf(json, sizeof(json), "{\"ok\":true,\"result\":{\"message_id\":\"m%d-%s\"}}", scene, request->said);
+      if (status == 200) hear(request->said, request->session);
+      give(request, status, json, true);
     }
-    answer_all();
+    answer_chat();
   }
 }
 
@@ -224,12 +294,15 @@ begin(const char *name)
 {
   title = name;
   on_heard = NULL;
-  silent = slow = NULL;
+  silent = slow = removed = NULL;
+  slow_ms = 30000;
+  way = TOGETHER;
   refused_status = 0;
   run(400000);                  /* what is left of the scene before */
   for (int i = 0; i < opened; i++) CHECK(!sdk[i].open);
   memset(heard, 0, sizeof(heard));
   chat_count = opened = 0;
+  scene++;
   says_rest = names = false;
   online = true;
 }
@@ -302,7 +375,7 @@ in_line(void)
   begin("somebody writes in the chat meanwhile");
   CHECK(ask(1, "a") && ask(2, "b"));
   run(3000);
-  hear("phone");
+  phone("phone");
   run(60000);
   HEARD(1, "a");
   HEARD(2, "b");
@@ -310,7 +383,7 @@ in_line(void)
   begin("one answer to us and somebody else");
   CHECK(ask(1, "a"));
   run(1000);
-  hear("phone");
+  phone("phone");
   run(200000);
   GAVE_UP(1, TIMEOUT);
   CHECK(ask(2, "b"));
@@ -422,9 +495,77 @@ lost(void)
   for (int i = 0; i < opened; i++) CHECK(!sdk[i].open);
 }
 
-int
-main(void)
+/* ---- How often an answer comes to the right question, to compare ways to tell ---- */
+
+static void
+result(int id, const char *said, int64_t asked_ms)
 {
+  const char *what = "right";
+  if (!heard[id].count) what = "not heard";
+  else if (!heard[id].text[0]) what = "no answer";
+  else if (!strstr(heard[id].text, said)) what = "WRONG";
+  else if (strcmp(heard[id].text, said)) what = "with others";
+  printf("  %-60s %-11s %5.1f s\n", title, what, heard[id].count ? (heard[id].at_ms - asked_ms) / 1000.0 : 0.0);
+}
+
+static void
+compare(void)
+{
+  static const char *const ways[] = { "together", "in turn", "each", "the last first" };
+  char name[80];
+  for (int before = 0; before < 2; before++) {
+    for (int i = 0; i < 4; i++) {
+      if (i == EACH) continue;
+      snprintf(name, sizeof(name), "phone a second %s, answered %s", before ? "before" : "after", ways[i]);
+      begin(name);
+      way = i;
+      if (before) phone("phone"), run(1000);
+      int64_t asked = clock_ms();
+      CHECK(ask(1, "a"));
+      if (!before) run(1000), phone("phone");
+      run(150000);
+      result(1, "a", asked);
+      snprintf(name, sizeof(name), "  and the next question after it");
+      asked = clock_ms();
+      CHECK(ask(2, "b"));
+      run(150000);
+      result(2, "b", asked);
+    }
+  }
+  for (int i = 0; i < 3; i++) {
+    begin(i == 0 ? "given up, answered late, then the next" : i == 1 ? "  and the next takes 20 seconds more" : "given up, never answered, then the next");
+    way = IN_TURN;
+    slow = "a";
+    slow_ms = 80000;
+    if (i == 2) silent = "a";
+    int64_t asked = clock_ms();
+    CHECK(MUSE_ask(1, "a", false, 5000) && ask(2, "b"));
+    run(81000);
+    if (i == 1) slow = "b", slow_ms = 20000;
+    run(200000);
+    result(2, "b", asked);
+  }
+  begin("given up, answered late, in the middle of a later one");
+  way = EACH;
+  slow = "a";
+  slow_ms = 71000;
+  int64_t asked = clock_ms();
+  CHECK(MUSE_ask(1, "a", false, 5000) && ask(2, "b") && ask(3, "c"));
+  run(200000);
+  result(2, "b", asked);
+  result(3, "c", asked);
+  begin("the last of four in a row");
+  asked = clock_ms();
+  for (int id = 1; id <= 4; id++) CHECK(ask(id, (const char *[]){ "a", "b", "c", "d" }[id - 1]));
+  run(60000);
+  result(4, "d", asked);
+}
+
+/* With an argument, it prints the comparison too. */
+int
+main(int argc, char **argv)
+{
+  if (argc > 1) compare();
   on_the_board();
   in_line();
   late();

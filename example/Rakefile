@@ -60,3 +60,8 @@ task :test do
   sh port_test
   ruby "test/picotest.rb", picoruby, vm, chdir: "#{__dir__}/.."
 end
+
+desc "Show how often an answer comes to the right question when Muse has other messages to answer too"
+task compare: :test do
+  sh "#{__dir__}/build/picotest/port_test", "compare"
+end

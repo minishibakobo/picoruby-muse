@@ -706,8 +706,10 @@ muse_replies_ask(muse_replies_t *replies)
   }
   for (int i = 0; i < answered; i++) replies->users[i].rested = true;
   for (int i = 0; i < replies->count; i++) {
-    clear(&replies->messages[i]);
-    replies->messages[i].ours = false;
+    message_t *message = &replies->messages[i];
+    clear(message);
+    message->ours = false;
+    if (message->done && !message->sure) message->after = 0;    /* whose it was no longer matters */
   }
   replies->question = (question_t){ 0 };
   replies->skipped = false;
