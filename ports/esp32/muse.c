@@ -1,4 +1,5 @@
 #include "../../include/picoruby_muse.h"
+#include "../../include/muse_reply.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -314,22 +315,196 @@ on_said(void *context, int status, const uint8_t *data, size_t length, bool end)
   else if (status < 0) ESP_LOGW(TAG, "Muse.say: the request ended: %d", status);
 }
 
-bool
-MUSE_say(const char *text)
+// The body of a message to the chat, or NULL.
+static char *
+message_body(const char *text)
 {
-  static const char *const headers[] = { "Content-Type", "application/json", NULL };
   const char *node = identity_paired_node_id();
-  if (!node[0]) return false;
+  if (!node[0]) return NULL;
   cJSON *message = cJSON_CreateObject();
   cJSON_AddStringToObject(message, "node_id", node);
   cJSON_AddStringToObject(message, "message", text);
   cJSON_AddStringToObject(message, "output_modality", "text");
   char *body = cJSON_PrintUnformatted(message);
   cJSON_Delete(message);
+  return body;
+}
+
+// The id of the request, or 0 if it is not on its way.
+static int64_t
+post(const char *path, const char *const *headers, const char *body, noise_ctrl_req_cb callback, void *context)
+{
+  int64_t id = noise_ctrl_req_open("POST", path, headers, false, callback, context);
+  if (!id || noise_ctrl_req_send(id, body, strlen(body), true, 200)) return id;
+  noise_ctrl_req_cancel(id);
+  return 0;
+}
+
+static const char *const message_headers[] = { "Content-Type", "application/json", NULL };
+
+bool
+MUSE_say(const char *text)
+{
+  char *body = message_body(text);
   if (!body) return false;
-  int64_t id = noise_ctrl_req_open("POST", "/chat/stream", headers, false, on_said, NULL);
-  bool sent = id && noise_ctrl_req_send(id, body, strlen(body), true, 200);
-  if (id && !sent) noise_ctrl_req_cancel(id);
+  int64_t id = post("/chat/stream", message_headers, body, on_said, NULL);
   cJSON_free(body);
-  return sent;
+  return id != 0;
+}
+
+// The message whose answer the program waits for. The session task writes to it, so it is used with the lock held,
+// except for the ids of the requests and the last members, which only the VM task touches.
+static struct {
+  muse_reply_t *reply;            // NULL: none waits
+  uint32_t generation;            // callbacks of an earlier one are dropped
+  char returned[1024];            // what Muse returned for the message
+  size_t returned_length;
+  bool returned_all;
+  bool at_end;                    // the events ended
+  int event_status;
+  muse_answer_state_t failure;    // PARTIAL: none
+  int64_t message_id;
+  int64_t events_id;
+  int64_t deadline;
+  bool partial;
+  uint32_t version;
+  char *text;
+} asked;
+
+static int64_t
+now_ms(void)
+{
+  return esp_timer_get_time() / 1000;
+}
+
+static muse_answer_state_t
+failure_of(int status)
+{
+  return status > 0 ? MUSE_ANSWER_REFUSED : status == NOISE_CTRL_REQ_TOO_LARGE ? MUSE_ANSWER_TOO_LONG : MUSE_ANSWER_DISCONNECTED;
+}
+
+// With the lock held. The first failure counts.
+static void
+fail_answer(const char *what, int status)
+{
+  ESP_LOGW(TAG, "Muse.say: %s: %d", what, status);
+  if (asked.failure == MUSE_ANSWER_PARTIAL) asked.failure = failure_of(status);
+}
+
+static void
+on_returned(void *context, int status, const uint8_t *data, size_t length, bool end)
+{
+  on_said(NULL, status, data, length, end);
+  take_lock();
+  if (asked.reply && (uint32_t)(uintptr_t)context == asked.generation && !asked.returned_all) {
+    if (status < 0 || status >= 300) {
+      asked.returned_all = true;
+      fail_answer("the message", status);
+    }
+    else {
+      size_t room = sizeof(asked.returned) - asked.returned_length;
+      if (length > room) length = room;
+      if (length) memcpy(asked.returned + asked.returned_length, data, length);
+      asked.returned_length += length;
+      if (end) {
+        asked.returned_all = true;
+        if (!muse_reply_acknowledge(asked.reply, asked.returned, asked.returned_length)) fail_answer("no message id", 200);
+      }
+    }
+  }
+  give_lock();
+}
+
+static void
+on_events(void *context, int status, const uint8_t *data, size_t length, bool end)
+{
+  take_lock();
+  if (asked.reply && (uint32_t)(uintptr_t)context == asked.generation && !asked.at_end) {
+    if (status > 0) asked.event_status = status;
+    if (status >= 0 && asked.event_status == 200 && length) {
+      muse_reply_feed(asked.reply, (const char *)data, length, now_ms());
+    }
+    if (status < 0 || asked.event_status != 200) {
+      asked.at_end = true;
+      fail_answer("the events", status < 0 ? status : asked.event_status);
+    }
+    else if (end) {
+      asked.at_end = true;
+    }
+  }
+  give_lock();
+}
+
+static void
+end_answer(void)
+{
+  take_lock();
+  muse_reply_t *reply = asked.reply;
+  asked.reply = NULL;
+  asked.generation++;
+  give_lock();
+  muse_reply_free(reply);
+  if (asked.events_id) noise_ctrl_req_cancel(asked.events_id);
+  if (asked.message_id) noise_ctrl_req_cancel(asked.message_id);
+  asked.events_id = asked.message_id = 0;
+}
+
+bool
+MUSE_ask(const char *text, bool partial, uint32_t timeout_ms)
+{
+  // The names that the SDK's own chat uses.
+  static const char *const event_headers[] = {
+    "x-app-id", "hatch-web", "Content-Type", "application/json", "Accept", "application/x-ndjson", NULL
+  };
+  if (asked.reply) return false;
+  char *body = message_body(text);
+  muse_reply_t *reply = body ? muse_reply_new() : NULL;
+  if (!asked.text) asked.text = malloc(MUSE_REPLY_TEXT + 1);
+  if (!reply || !asked.text) {
+    cJSON_free(body);
+    muse_reply_free(reply);
+    return false;
+  }
+  take_lock();
+  asked.reply = reply;
+  void *context = (void *)(uintptr_t)++asked.generation;
+  asked.returned_length = 0;
+  asked.returned_all = asked.at_end = false;
+  asked.event_status = 0;
+  asked.failure = MUSE_ANSWER_PARTIAL;
+  give_lock();
+  asked.partial = partial;
+  asked.version = 0;
+  asked.deadline = now_ms() + timeout_ms;
+  // The events first, so that the answer cannot come before them.
+  asked.events_id = post("/chat/subscribe", event_headers, "{}", on_events, context);
+  if (asked.events_id) asked.message_id = post("/chat/stream", message_headers, body, on_returned, context);
+  cJSON_free(body);
+  if (asked.message_id) return true;
+  end_answer();
+  return false;
+}
+
+bool
+MUSE_take_answer(muse_answer_t *answer)
+{
+  if (!asked.reply) return false;
+  take_lock();
+  int64_t now = now_ms();
+  // A connection that is lost after the whole answer takes nothing from it.
+  bool over = asked.at_end || asked.failure != MUSE_ANSWER_PARTIAL;
+  answer->state = MUSE_ANSWER_PARTIAL;
+  if (muse_reply_complete(asked.reply, now, over)) answer->state = MUSE_ANSWER_DONE;
+  else if (asked.failure != MUSE_ANSWER_PARTIAL) answer->state = asked.failure;
+  else if (asked.at_end && asked.returned_all) answer->state = MUSE_ANSWER_DISCONNECTED;
+  else if (now >= asked.deadline) answer->state = muse_reply_skipped(asked.reply) ? MUSE_ANSWER_TOO_LONG : MUSE_ANSWER_TIMEOUT;
+  uint32_t version = muse_reply_version(asked.reply);
+  bool news = answer->state != MUSE_ANSWER_PARTIAL || (asked.partial && version != asked.version);
+  size_t length = news ? muse_reply_text(asked.reply, asked.text, &answer->cut) : 0;
+  asked.version = version;
+  give_lock();
+  answer->text = asked.text;
+  if (answer->state != MUSE_ANSWER_PARTIAL) end_answer();
+  else if (length == 0) return false;
+  return news;
 }

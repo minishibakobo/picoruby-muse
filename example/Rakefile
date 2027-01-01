@@ -3,7 +3,7 @@ task :setup do
   sh "#{__dir__}/setup.sh"
 end
 
-desc "Build the firmware with app.rb in it"
+desc "Build the firmware with app.rb in it, or with the program of this directory that APP names"
 task :build do
   sh({ "RUBY" => RbConfig.ruby }, "#{__dir__}/build.sh")
 end
@@ -50,5 +50,8 @@ task :test do
     sh env, "#{cruby}/bundle", "install", chdir: picoruby
     sh env, "#{cruby}/rake", chdir: picoruby
   end
+  reply_test = "#{__dir__}/build/picotest/reply_test"
+  sh "cc", "-Wall", "-o", reply_test, "#{__dir__}/../test/reply_test.c", "#{__dir__}/../src/reply.c"
+  sh reply_test
   ruby "test/picotest.rb", picoruby, vm, chdir: "#{__dir__}/.."
 end

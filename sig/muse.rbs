@@ -2,11 +2,19 @@ module Muse
   class Error < StandardError
   end
 
+  class Reply
+    attr_reader text: String
+    attr_reader error: nil | :timeout | :disconnected | :refused | :too_long
+    def done?: () -> bool
+    def cut?: () -> bool
+  end
+
   type types = Hash[String | Symbol, String | Symbol]
   type json = nil | bool | Integer | Float | String | Symbol | Array[json] | Hash[String | Symbol, json]
 
   def self.command: (String name, String description, ?required: types, ?optional: types, ?timeout_ms: Integer) { (Hash[String, json] params) -> Hash[String | Symbol, json] } -> nil
   def self.connected?: () -> bool
   def self.say: (String text) -> bool
+              | (String text, ?partial: bool, ?timeout_ms: Integer) { (Reply reply) -> void } -> bool
   def self.run: () -> bot
 end

@@ -217,11 +217,42 @@ mrb_s_connected_p(mrb_state *mrb, mrb_value self)
 }
 
 static mrb_value
-mrb_s_say(mrb_state *mrb, mrb_value self)
+mrb_s__say(mrb_state *mrb, mrb_value self)
 {
   const char *text;
   mrb_get_args(mrb, "z", &text);
   return mrb_bool_value(MUSE_say(text));
+}
+
+static mrb_value
+mrb_s__ask(mrb_state *mrb, mrb_value self)
+{
+  const char *text;
+  mrb_bool partial;
+  mrb_int timeout_ms;
+  mrb_get_args(mrb, "zbi", &text, &partial, &timeout_ms);
+  return mrb_bool_value(MUSE_ask(text, partial, (uint32_t)timeout_ms));
+}
+
+static mrb_value
+mrb_s__take_answer(mrb_state *mrb, mrb_value self)
+{
+  muse_answer_t answer;
+  if (!MUSE_take_answer(&answer)) return mrb_nil_value();
+  mrb_value state = mrb_nil_value();
+  switch (answer.state) {
+  case MUSE_ANSWER_PARTIAL: break;
+  case MUSE_ANSWER_DONE: state = mrb_symbol_value(MRB_SYM(done)); break;
+  case MUSE_ANSWER_TIMEOUT: state = mrb_symbol_value(MRB_SYM(timeout)); break;
+  case MUSE_ANSWER_DISCONNECTED: state = mrb_symbol_value(MRB_SYM(disconnected)); break;
+  case MUSE_ANSWER_REFUSED: state = mrb_symbol_value(MRB_SYM(refused)); break;
+  case MUSE_ANSWER_TOO_LONG: state = mrb_symbol_value(MRB_SYM(too_long)); break;
+  }
+  mrb_value taken = mrb_ary_new_capa(mrb, 3);
+  mrb_ary_push(mrb, taken, mrb_str_new_cstr(mrb, answer.text));
+  mrb_ary_push(mrb, taken, state);
+  mrb_ary_push(mrb, taken, mrb_bool_value(answer.cut));
+  return taken;
 }
 
 void
@@ -234,7 +265,9 @@ mrb_picoruby_muse_gem_init(mrb_state *mrb)
   mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_reply), mrb_s__reply, MRB_ARGS_REQ(2));
   mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_fail), mrb_s__fail, MRB_ARGS_REQ(3));
   mrb_define_module_function_id(mrb, module_Muse, MRB_SYM_Q(connected), mrb_s_connected_p, MRB_ARGS_NONE());
-  mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(say), mrb_s_say, MRB_ARGS_REQ(1));
+  mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_say), mrb_s__say, MRB_ARGS_REQ(1));
+  mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_ask), mrb_s__ask, MRB_ARGS_REQ(3));
+  mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_take_answer), mrb_s__take_answer, MRB_ARGS_NONE());
 }
 
 void

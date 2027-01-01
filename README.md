@@ -36,7 +36,7 @@ endorsed by Meta.
 
 | | |
 |---|---|
-| **picoruby-muse** | `Muse.command` and `Muse.run`, arguments and results between JSON and Ruby, the queue of calls, timeouts, and errors in your blocks |
+| **picoruby-muse** | `Muse.command`, `Muse.run` and `Muse.say` with its answers, arguments and results between JSON and Ruby, the queue of calls, timeouts, and errors in your blocks |
 | **the SDK** | Wi-Fi, pairing, the encrypted session with Muse, the SDK token, the setup button and the status LED |
 | **other mrbgems** | the hardware your blocks use: `GPIO` above is from picoruby-gpio |
 | **your firmware** | starting the PicoRuby VM and its memory, connecting this mrbgem to the SDK, and the settings of your board |
@@ -104,7 +104,63 @@ Muse.say("The watering can is empty.")
 | `Muse.say(text)` | sends `text` to your chat with Muse. Returns `true` once the message is on its way, and `false` if it cannot be sent, for example while the device is not connected |
 | `Muse.connected?` | whether the device is connected to Muse now |
 
-Muse answers in the chat; the answer does not come back to your program. Keep the text under 3 KB.
+Keep the text under 3 KB.
+
+### Get the answer
+
+Muse answers in the chat. Give `Muse.say` a block, and your program gets the answer too:
+
+```ruby
+Muse.say("Is it going to rain today?") do |reply|
+  if reply.done?
+    puts reply.text
+  else
+    puts "no answer: #{reply.error}"
+  end
+end
+
+Muse.run
+```
+
+The block is called once, when the answer is whole. What you do with the text is up to you: show it, print it, or have another
+library speak it. No display or speaker is needed.
+
+```
+Muse.say(text, partial: false, timeout_ms: 120_000) { |reply| ... }
+```
+
+| | |
+|---|---|
+| `partial:` | with `true`, the block is also called with the answer so far while Muse writes it |
+| `timeout_ms:` | how long to wait for the whole answer |
+
+| | |
+|---|---|
+| `reply.text` | all of the answer up to now, as Muse wrote it, Markdown included. Several messages are joined with an empty line |
+| `reply.done?` | `true` when the answer is whole |
+| `reply.error` | why it will not become whole, or `nil` |
+| `reply.cut?` | `true` if the answer was longer than 4,096 bytes. `text` is then its beginning |
+
+With `partial: true`, a call with neither `done?` nor `error` is a part. Each has the text from the start, so show it in place
+of the one before.
+
+| `reply.error` | |
+|---|---|
+| `:timeout` | the answer was not whole within `timeout_ms` |
+| `:disconnected` | the connection was lost |
+| `:refused` | Muse did not take the message, or did not let the device read the answer |
+| `:too_long` | Muse sent more at once than the device can receive |
+
+After an error, `text` holds what had arrived, which may be empty. Your message may have reached Muse all the same, so the
+answer can still be in the chat.
+
+- The block runs in `Muse.run`, between the commands. `Muse.say` itself does not wait.
+- One answer is waited for at a time. Until then, `Muse.say` with a block returns `false` and sends nothing. Without a block
+  it still sends. The block may say the next thing once the answer is whole.
+- You get answers to your own message, not to what you or others write in the chat. If two messages come at the same moment,
+  a part can belong to the other one.
+- An answer counts as whole when Muse has been quiet for 3 seconds after it, so it comes that much later than in the chat.
+- On a board without PSRAM, answers can end in `:too_long`, and the device then connects again.
 
 ## Test your program
 
@@ -125,9 +181,15 @@ end
   test calls `connect`.
 - `call` calls a command and returns what Muse gets. After an error, that is a Hash with `"ok" => false` and `"error"`.
 - `messages` holds what your program sent with `Muse.say`. `commands` holds the names of its commands.
-- `disconnect` ends the connection. Then `Muse.say` returns `false`.
+- `reply` answers a `Muse.say` that has a block: `muse.reply("No rain today.")`. With `done: false`, the text is the answer so
+  far, and with `cut: true` it is the beginning of a long one. `no_reply(:timeout)` ends the wait with an error, and
+  `waiting?` tells whether your program waits.
+- `disconnect` ends the connection. Then `Muse.say` returns `false`, and an answer that was waited for ends in
+  `:disconnected`.
 
-It does not check `timeout_ms`: a block that takes too long still answers.
+It does not check `timeout_ms`: a block that takes too long still answers, and a wait for an answer does not end by itself.
+If your program starts a `Task` that runs for ever, end it in `teardown`, or the test does not end:
+`Task.get("name").terminate`.
 
 [`gpio.rb`](test/mock/gpio.rb) in the same directory lets a test set the level of a pin, such as `GPIO.pins[17] = 0`. It has
 only the methods that the example uses. For other hardware, write a small class like it.
@@ -156,7 +218,8 @@ of your own, these are the parts to connect:
    [product extension](https://github.com/meta/muse-gadget-sdk/blob/main/esp32/docs/product-integration.md). When the SDK
    registers its commands, call `MUSE_each_command` and add each one to the SDK's list. When it gets a command, call
    `MUSE_invoke`, which queues the call and returns at once, or returns false for a command that is not Ruby's. Both are in
-   [`include/picoruby_muse.h`](include/picoruby_muse.h).
+   [`include/picoruby_muse.h`](include/picoruby_muse.h). `Muse.say` needs the SDK's `CONFIG_HOMEHUB_DAEMON_REQUESTS`, which is
+   on by default.
 4. **The VM.** Start it in a FreeRTOS task of its own, and run your program there. The blocks run on that task.
 
 [`example/components/muse_ruby`](example/components/muse_ruby) does 2, 3 and 4, and

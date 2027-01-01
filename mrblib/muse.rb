@@ -3,6 +3,27 @@ module Muse
 
   POLL_MS = 20
   TIMEOUT_MS = 10_000
+  REPLY_TIMEOUT_MS = 120_000
+
+  # What Muse answered to a Muse.say, up to now. It is whole if done?, and no more comes of it if there is an error.
+  class Reply
+    attr_reader :text, :error
+
+    def initialize(text, state, cut)
+      @text = text
+      @done = state == :done
+      @error = state unless @done
+      @cut = cut
+    end
+
+    def done?
+      @done
+    end
+
+    def cut?
+      @cut
+    end
+  end
 
   def self.command(name, description, required: {}, optional: {}, timeout_ms: TIMEOUT_MS, &block)
     raise ArgumentError, "#{name}: no block" unless block
@@ -12,10 +33,27 @@ module Muse
     nil
   end
 
+  def self.say(text, partial: false, timeout_ms: REPLY_TIMEOUT_MS, &block)
+    return _say(text) unless block
+    return false if @on_reply
+    sent = false
+    begin
+      @heard = nil
+      @on_reply = block
+      sent = _ask(text, partial, timeout_ms)
+    ensure
+      @on_reply = nil unless sent
+    end
+    sent
+  end
+
   def self.process
     while request = _take
       slot, id, params = request
       _answer(slot, @blocks[id], params)
+    end
+    if answer = _take_answer
+      _hear(*answer)
     end
   end
 
@@ -31,6 +69,17 @@ module Muse
     types = {}
     params.each { |name, type| types[name.to_s] = { "type" => type.to_s } }
     types
+  end
+
+  def self._hear(text, state, cut)
+    return if state.nil? && text == @heard
+    @heard = text
+    block = @on_reply
+    # The block may say the next thing.
+    @on_reply = nil if state
+    block.call(Reply.new(text, state, cut))
+  rescue Exception => e
+    puts "muse: #{e.class}: #{e.message}"
   end
 
   def self._answer(slot, block, params)

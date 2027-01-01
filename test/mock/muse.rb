@@ -34,8 +34,30 @@ module Muse
       self
     end
 
+    # The connection ends, and with it the wait for an answer.
     def disconnect
       @connected = false
+      no_reply(:disconnected) if waiting?
+      self
+    end
+
+    # Whether the program waits for the answer to a Muse.say with a block.
+    def waiting?
+      @waiting ? true : false
+    end
+
+    # Answers the Muse.say that waits. With done: false, the text is the answer so far, and more comes.
+    def reply(text, done: true, cut: false)
+      raise Error, "no Muse.say waits for an answer" unless waiting?
+      @said = text
+      hear(text, done ? :done : nil, cut) if done || @partial
+      self
+    end
+
+    # The answer does not come, or stops: :timeout, :disconnected, :refused or :too_long.
+    def no_reply(error = :timeout)
+      raise Error, "no Muse.say waits for an answer" unless waiting?
+      hear(@said, error, false)
       self
     end
 
@@ -113,6 +135,19 @@ module Muse
       @connected
     end
 
+    def ask(text, partial)
+      return false if waiting? || !say(text)
+      @partial = partial
+      @said = ""
+      @waiting = true
+    end
+
+    def take_answer
+      heard = @heard
+      @heard = nil
+      heard
+    end
+
     def say(text)
       raise TypeError, "#{text.class} cannot be converted to String" unless text.is_a?(String)
       @messages << text if @connected
@@ -120,6 +155,14 @@ module Muse
     end
 
     private
+
+    def hear(text, state, cut)
+      raise Error, "the program cannot hear; does it call Muse.run?" unless @program
+      @waiting = false if state
+      @heard = [text, state, cut]
+      @idle = false
+      go_on
+    end
 
     def stop
       @program = Fiber.current
@@ -133,7 +176,13 @@ module Muse
   end
 
   class << self
-    attr_accessor :mock
+    attr_reader :mock
+
+    # A new test does not wait for the answer of the one before.
+    def mock=(mock)
+      @on_reply = nil
+      @mock = mock
+    end
 
     def _add_command(name, description, required, optional, timeout_ms)
       mock.add_command(name, description, required, optional)
@@ -161,8 +210,16 @@ module Muse
       mock.connected?
     end
 
-    def say(text)
+    def _say(text)
       mock.say(text)
+    end
+
+    def _ask(text, partial, timeout_ms)
+      mock.ask(text, partial)
+    end
+
+    def _take_answer
+      mock.take_answer
     end
   end
 end
