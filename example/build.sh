@@ -26,5 +26,7 @@ fi
 printf '%s\n' "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"$SDK/esp32/partitions_muse_8mb.csv\"" \
   "CONFIG_SECURE_BOOT_SIGNING_KEY=\"$SDK/esp32/dev_signing_key.pem\"" > "$WORK/sdkconfig.paths"
 rm -f "$out/sdkconfig"
+cp "$firmware/dependencies.lock" "$WORK"
+export MUSE_LOCK=$WORK/dependencies.lock
 idf.py -C "$firmware" -B "$out" -DSDKCONFIG="$out/sdkconfig" -DIDF_TARGET=esp32s3 \
   -DSDKCONFIG_DEFAULTS="$SDK/esp32/sdkconfig.defaults;$firmware/sdkconfig.nopsram;$firmware/sdkconfig.dualkey;$WORK/sdkconfig.paths" build

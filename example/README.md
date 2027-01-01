@@ -21,22 +21,23 @@ A second program, [`ask.rb`](ask.rb), goes the other way: KEY2 asks Muse somethi
 - [picorake](https://github.com/minishibakobo/picorake#installing), which runs every step below, and PicoRuby 4.1.0 or later
   to run it.
 - CRuby 4 and Bundler, to build PicoRuby for the board.
-- [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v6.0.3/esp32s3/get-started/) v6.0.3, the compiler and libraries for
-  the chip. You install it once. It is a large download:
+- [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/get-started/), the compiler and libraries for the
+  chip, in the version that [`env.sh`](env.sh) names. You install it once, in step 1. It is a large download. If you have it
+  somewhere else, set the environment variable `IDF_EXPORT` to the path of its `export.sh`.
 
-  ```sh
-  brew install cmake ninja
-  git clone -b v6.0.3 --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf-v6.0.3
-  ~/esp/esp-idf-v6.0.3/install.sh esp32s3
-  ```
-
-  If you have it somewhere else, set the environment variable `IDF_EXPORT` to the path of its `export.sh`.
+To build in a container, you need neither CRuby nor CMake: see [below](#build-in-a-container).
 
 ## 1. Build
 
 ```sh
 git clone https://github.com/minishibakobo/picoruby-muse
 cd picoruby-muse/example
+
+brew install cmake ninja
+IDF_VERSION=$(sh -c '. ./env.sh; echo "$IDF_VERSION"')
+git clone -b "$IDF_VERSION" --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf-"$IDF_VERSION"
+~/esp/esp-idf-"$IDF_VERSION"/install.sh esp32s3
+
 picorake setup    # downloads PicoRuby and the Muse Gadget SDK into build/
 picorake build    # builds the firmware with app.rb in it
 ```
@@ -112,6 +113,24 @@ The Wi-Fi password and the token stay in the board's flash. Before you give the 
 `picorake flash:erase_all`.
 
 To check the answers of Muse on your board, follow [CHECK.md](CHECK.md).
+
+## Build in a container
+
+ESP-IDF has an image with everything to build for the chip. With it, a Mac and a Linux computer build with the same tools:
+
+```sh
+picorake container:build                       # APP=ask.rb for the other program
+MUSE_BUILD=build/container picorake flash      # writes what the container built
+```
+
+- It uses Docker if that runs, and otherwise Apple's [container](https://github.com/apple/container) (`container system start`).
+  `CONTAINER` names another one. The first time takes long: the image is a download of about 5.5 GB, and CRuby is built on it.
+- It has its own copies in `build/container/`, apart from `picorake setup` and `picorake build`.
+- Writing to the board and reading its log still need ESP-IDF on your Mac: a container does not reach USB there.
+
+To move to another version of ESP-IDF, change `IDF_VERSION` and the digest after it in [`env.sh`](env.sh), and nothing else.
+`docker buildx imagetools inspect espressif/idf:<version>` shows the digest: take the first one, which is for every kind of
+computer.
 
 ## The change to the SDK
 

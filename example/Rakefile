@@ -8,6 +8,13 @@ task :build do
   sh({ "RUBY" => RbConfig.ruby }, "#{__dir__}/build.sh")
 end
 
+namespace :container do
+  desc "Build the same firmware in a container with ESP-IDF in it, into build/container/"
+  task :build do
+    sh "#{__dir__}/build-in-container.sh"
+  end
+end
+
 desc "Write the firmware to the board and keep its pairing, Wi-Fi and token"
 task :flash do
   ruby "#{__dir__}/board.rb", "flash"

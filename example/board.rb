@@ -3,10 +3,11 @@ require "io/console"
 require "open3"
 
 ROOT = __dir__
-BUILD = "#{ROOT}/build/dualkey"
+BUILD = "#{ENV["MUSE_BUILD"] ? File.expand_path(ENV["MUSE_BUILD"]) : "#{ROOT}/build"}/dualkey"
 LOGS = "#{ROOT}/build/board"
 TOOLS = ENV["IDF_TOOLS_PATH"] || File.expand_path("~/.espressif")
-PYTHON = Dir["#{TOOLS}/python_env/idf6.0_*/bin/python"].first || abort("no ESP-IDF 6.0 Python in #{TOOLS}")
+IDF = File.read("#{ROOT}/env.sh")[/^IDF_VERSION=v(\d+\.\d+)/, 1]
+PYTHON = Dir["#{TOOLS}/python_env/idf#{IDF}_*/bin/python"].first || abort("no ESP-IDF #{IDF} Python in #{TOOLS}")
 TIOCMBIS = 0x8004746c
 TIOCMBIC = 0x8004746b
 DTR = [2].pack("i")

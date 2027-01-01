@@ -8,7 +8,7 @@ talks to your own Muse, in your own chat.
 ```sh
 APP=ask.rb picorake build
 picorake flash                      # keeps the pairing, Wi-Fi and the token
-. ~/esp/esp-idf-v6.0.3/export.sh
+. "$(sh -c '. ./env.sh; echo "$IDF_EXPORT"')"
 python -m esp_idf_monitor --port /dev/cu.usbmodem* build/dualkey/muse-picoruby.elf
 ```
 
