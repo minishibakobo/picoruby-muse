@@ -12,7 +12,7 @@ CONFIG_MUSE_RUBY_POWER_GPIO=40
 # KEY1 is the setup button, KEY2 (GPIO17) is left to Ruby. Both are active low.
 CONFIG_HOMEHUB_BUTTON_GPIO=0
 
-# Room for the VM beside the control session's 82 KB of buffers. Wi-Fi and lwIP run from flash, slower,
+# Room for the VM beside the control session's 72 KB of buffers. Wi-Fi and lwIP run from flash, slower,
 # and Wi-Fi keeps fewer receive buffers: the control session sends little.
 CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_RX_IRAM_OPT=n
