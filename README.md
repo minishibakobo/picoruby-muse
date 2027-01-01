@@ -132,7 +132,7 @@ Muse.say(text, partial: false, timeout_ms: 120_000) { |reply| ... }
 | | |
 |---|---|
 | `partial:` | with `true`, the block is also called with the answer so far while Muse writes it |
-| `timeout_ms:` | how long to wait for the whole answer |
+| `timeout_ms:` | how long to wait for the whole answer, from when Muse gets the message |
 
 | | |
 |---|---|
@@ -155,13 +155,14 @@ After an error, `text` holds what had arrived, which may be empty. Your message 
 answer can still be in the chat.
 
 - The block runs in `Muse.run`, between the commands. `Muse.say` itself does not wait.
-- Up to 4 answers are waited for at the same time, and each comes to the block of its own message. A fifth `Muse.say` with a
-  block returns `false` and sends nothing. Without a block it still sends. A block may say the next thing.
-- Your block gets the answer to its own message, not to what you or others write in the chat. While Muse has several messages
-  to answer, an answer that does not tell which one it is for is not guessed: it comes once Muse tells, without parts before.
-  If Muse never tells, the wait ends in `:timeout`.
-- When several wait, an answer can come only after Muse is done with the others too.
-- `Muse.say` can take a second when several messages are sent at once.
+- Up to 4 messages with a block can wait. A fifth returns `false` and is not sent. A block may say the next thing.
+- Muse gets them one at a time, each after the answer to the one before, so each answer comes to the block of its own message.
+  `timeout_ms` counts from when Muse gets the message.
+- After an error other than `:refused`, the next one goes once the late answer has come, or after a minute without it. If the
+  connection is lost, all that wait end in `:disconnected`.
+- Your block gets the answer to its own message, not to what you or others write in the chat. If Muse has those to answer at
+  the same time and does not tell which one an answer is for, it is not guessed, and the wait ends in `:timeout`. A `Muse.say`
+  without a block is sent at once, and counts as such a message too.
 - The block gets the whole answer about half a second after Muse is done. If Muse does not tell that it is done, that is after
   3 quiet seconds.
 

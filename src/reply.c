@@ -6,7 +6,6 @@
 #define MAX_LINE (24 * 1024)
 #define MAX_MESSAGES 16
 #define MAX_USERS 8
-#define NOBODY -1
 #define QUIET_MS 3000       /* after the last message, when Muse does not say that it is at rest */
 #define REST_MS 500         /* after Muse said so, for a correction that comes late */
 #define ROW_PREFIX "assistant-msg-"
@@ -21,7 +20,7 @@ typedef struct {
   message_id_t parent;  /* the message it names as the one it answers */
   message_id_t after;   /* the user's message before its start, 0 if the start was not seen */
   bool sure;            /* that one was the only one Muse had to answer then */
-  int owner;            /* the question it answers, or NOBODY */
+  bool ours;            /* it answers the question */
   bool done;
   bool stored;          /* the stored message gave its text, and outranks the live events */
   bool cut;
@@ -34,12 +33,10 @@ typedef struct {
   message_id_t id;
   bool rested;          /* Muse was at rest after it, so its answer is over */
   bool over;            /* Muse said that its work on it is over */
-  bool failed;          /* a question whose answer was given up, and may still come */
   int64_t changed_ms;
 } user_t;
 
 typedef struct {
-  bool used;
   message_id_t id, other_id;  /* 0 until Muse returned them */
   bool dropped;               /* an answer of more messages than fit */
   int64_t changed_ms;
@@ -47,7 +44,7 @@ typedef struct {
 } question_t;
 
 struct muse_replies {
-  question_t questions[MUSE_REPLY_QUESTIONS];
+  question_t question;
   user_t users[MAX_USERS];    /* oldest first */
   int user_count;
   message_t messages[MAX_MESSAGES];
@@ -294,7 +291,7 @@ append(muse_replies_t *replies, message_t *message, json_t json)
   take(&json, '"');
   size_t room = MUSE_REPLY_TEXT;
   for (int i = 0; i < replies->count; i++) {
-    if (replies->messages[i].owner == message->owner) room -= replies->messages[i].length < room ? replies->messages[i].length : room;
+    if (replies->messages[i].ours == message->ours) room -= replies->messages[i].length < room ? replies->messages[i].length : room;
   }
   size_t most = (size_t)(json.end - json.at);     /* an escape is never shorter than what it stands for */
   if (most > room) most = room;
@@ -410,25 +407,9 @@ open_users(const muse_replies_t *replies)
 }
 
 static bool
-is_unacknowledged(const question_t *question)
+is_question(const muse_replies_t *replies, message_id_t id)
 {
-  return question->used && !question->id;
-}
-
-/* The question with this id. The other id that Muse returns counts only if it is of one question. */
-static int
-question_of(const muse_replies_t *replies, message_id_t id)
-{
-  int found = NOBODY;
-  for (int i = 0; id && i < MUSE_REPLY_QUESTIONS; i++) {
-    if (replies->questions[i].used && replies->questions[i].id == id) return i;
-  }
-  for (int i = 0; id && i < MUSE_REPLY_QUESTIONS; i++) {
-    if (!replies->questions[i].used || replies->questions[i].other_id != id) continue;
-    if (found != NOBODY) return NOBODY;
-    found = i;
-  }
-  return found;
+  return id && (id == replies->question.id || id == replies->question.other_id);
 }
 
 /* A message that names no other is given to the user's message before it only if Muse had no other to answer. Otherwise it
@@ -436,32 +417,25 @@ question_of(const muse_replies_t *replies, message_id_t id)
 static void
 decide(muse_replies_t *replies, message_t *message)
 {
-  int owner = NOBODY;
+  bool ours = false;
   if (message->parent) {
     const message_t *answered = find(replies, message->parent);
-    owner = question_of(replies, message->parent);
-    if (owner == NOBODY && answered) owner = answered->owner;
+    ours = is_question(replies, message->parent) || (answered && answered->ours);
   }
   else if (message->sure) {
-    owner = question_of(replies, message->after);
+    ours = is_question(replies, message->after);
   }
-  if (owner != message->owner) {
-    if (owner != NOBODY) replies->questions[owner].version++;
-    if (message->owner != NOBODY) replies->questions[message->owner].version++;
-    message->owner = owner;
-  }
+  if (ours != message->ours) replies->question.version++;
+  message->ours = ours;
 }
 
-/* Whether it can still turn out to answer a question. */
+/* Whether it can still turn out to answer the question. */
 static bool
 is_open(const muse_replies_t *replies, const message_t *message)
 {
-  if (message->owner != NOBODY) return true;
+  if (message->ours) return true;
   if (!message->parent && !message->sure) return message->after != 0;
-  for (int i = 0; i < MUSE_REPLY_QUESTIONS; i++) {
-    if (is_unacknowledged(&replies->questions[i])) return true;
-  }
-  return false;
+  return !replies->question.id;
 }
 
 static message_t *
@@ -471,10 +445,10 @@ add(muse_replies_t *replies, message_id_t id)
     int i = 0;
     while (i < MAX_MESSAGES && is_open(replies, &replies->messages[i])) i++;
     if (i == MAX_MESSAGES) {
-      for (i = 0; i < MAX_MESSAGES && replies->messages[i].owner != NOBODY;) i++;
+      for (i = 0; i < MAX_MESSAGES && replies->messages[i].ours;) i++;
     }
     if (i == MAX_MESSAGES) {
-      for (i = 0; i < MUSE_REPLY_QUESTIONS; i++) replies->questions[i].dropped = true;
+      replies->question.dropped = true;
       return NULL;
     }
     clear(&replies->messages[i]);
@@ -482,7 +456,7 @@ add(muse_replies_t *replies, message_id_t id)
     replies->count--;
   }
   message_t *message = &replies->messages[replies->count++];
-  *message = (message_t){ .id = id, .owner = NOBODY };
+  *message = (message_t){ .id = id };
   return message;
 }
 
@@ -543,7 +517,7 @@ user_of(muse_replies_t *replies, message_id_t about)
   user_t *user = find_user(replies, about);
   const message_t *message = find(replies, about);
   if (!user && message) user = find_user(replies, message->parent ? message->parent : message->sure ? message->after : 0);
-  if (!user && question_of(replies, about) != NOBODY) {
+  if (!user && is_question(replies, about)) {
     add_user(replies, about);
     user = newest_user(replies);
   }
@@ -641,9 +615,9 @@ on_event(muse_replies_t *replies, const char *line, size_t length, int64_t now_m
     clear(message);
     return;
   }
-  if (message->owner != NOBODY) {
-    replies->questions[message->owner].changed_ms = now_ms;
-    replies->questions[message->owner].version++;
+  if (message->ours) {
+    replies->question.changed_ms = now_ms;
+    replies->question.version++;
   }
 
   if (start) return;
@@ -707,29 +681,40 @@ muse_replies_free(muse_replies_t *replies)
 void
 muse_replies_reopen(muse_replies_t *replies)
 {
-  int kept = 0;
-  for (int i = 0; i < replies->user_count; i++) {
-    if (replies->users[i].failed && !replies->users[i].rested) replies->users[kept++] = replies->users[i];
-  }
-  replies->user_count = kept;
+  /* What happened in between is not known, so only a question that is under way keeps what came before. */
+  if (!replies->question.id) replies->user_count = 0;
   drop_line(replies);
   replies->skipping = replies->skipped = replies->busy = false;
   replies->seq_user = replies->seq_stored = replies->seq_live = 0;
 }
 
-int
+/* Muse can answer several messages of the user with one of its own, and need not say that it is at rest. So an answer that is
+   done and does not tell its message counts for every one before it. */
+void
 muse_replies_ask(muse_replies_t *replies)
 {
-  for (int i = 0; i < MUSE_REPLY_QUESTIONS; i++) {
-    if (replies->questions[i].used) continue;
-    replies->questions[i] = (question_t){ .used = true };
-    return i;
+  int answered = 0;
+  for (int i = 0; i < replies->user_count; i++) {
+    user_t *user = &replies->users[i];
+    if (is_question(replies, user->id)) user->rested = true;
+    for (int j = 0; j < replies->count; j++) {
+      const message_t *message = &replies->messages[j];
+      if (!message->done || user->id != (message->parent ? message->parent : message->after)) continue;
+      user->rested = true;
+      if (!message->parent && !message->sure) answered = i;
+    }
   }
-  return -1;
+  for (int i = 0; i < answered; i++) replies->users[i].rested = true;
+  for (int i = 0; i < replies->count; i++) {
+    clear(&replies->messages[i]);
+    replies->messages[i].ours = false;
+  }
+  replies->question = (question_t){ 0 };
+  replies->skipped = false;
 }
 
 bool
-muse_replies_acknowledge(muse_replies_t *replies, int number, const char *text, size_t length)
+muse_replies_acknowledge(muse_replies_t *replies, const char *text, size_t length)
 {
   json_t json = { text, text + length }, value, result = json;
   char key[24];
@@ -740,31 +725,13 @@ muse_replies_acknowledge(muse_replies_t *replies, int number, const char *text, 
   event_t ids = { 0 };
   read_members(&ids, result, NULL);
   if (!ids.message_id) return false;
-  replies->questions[number].id = ids.message_id;
-  replies->questions[number].other_id = ids.reply_to;
+  replies->question.id = ids.message_id;
+  replies->question.other_id = ids.reply_to;
   for (int i = 0; i < replies->count; i++) decide(replies, &replies->messages[i]);
   for (int i = 0; i < replies->count; i++) {
     if (!is_open(replies, &replies->messages[i])) clear(&replies->messages[i]);
   }
   return true;
-}
-
-void
-muse_replies_forget(muse_replies_t *replies, int number, bool whole)
-{
-  question_t *question = &replies->questions[number];
-  /* Without an id, an answer that is given up still counts as one that Muse has to give. */
-  message_id_t id = question->id ? question->id : 1;
-  if (!whole && !find_user(replies, id)) add_user(replies, id);
-  user_t *user = find_user(replies, id);
-  if (user && whole) user->rested = true;
-  if (user && !whole) user->failed = true;
-  for (int i = 0; i < replies->count; i++) {
-    if (replies->messages[i].owner != number) continue;
-    clear(&replies->messages[i]);
-    replies->messages[i].owner = NOBODY;
-  }
-  *question = (question_t){ 0 };
 }
 
 /* Whether the beginning of a line already tells that it is of no use: the event comes first. So a large one, such as the
@@ -828,15 +795,15 @@ muse_replies_feed(muse_replies_t *replies, const char *data, size_t length, int6
 }
 
 bool
-muse_replies_complete(const muse_replies_t *replies, int number, int64_t now_ms, bool at_end)
+muse_replies_complete(const muse_replies_t *replies, int64_t now_ms, bool at_end)
 {
-  const question_t *question = &replies->questions[number];
+  const question_t *question = &replies->question;
   bool answered = false, unnamed = false;
   if (!question->id) return false;
   for (int i = 0; i < replies->count; i++) {
     const message_t *message = &replies->messages[i];
-    if (message->owner == NOBODY && !message->parent && !message->sure && message->after) unnamed = true;
-    if (message->owner != number) continue;
+    if (!message->ours && !message->parent && !message->sure && message->after) unnamed = true;
+    if (!message->ours) continue;
     if (!message->done) return false;
     if (message->length) answered = true;
   }
@@ -876,13 +843,13 @@ strip_widgets(char *text, size_t length, bool whole)
 }
 
 size_t
-muse_replies_text(const muse_replies_t *replies, int number, char *text, bool *cut)
+muse_replies_text(const muse_replies_t *replies, char *text, bool *cut)
 {
   size_t used = 0;
-  *cut = replies->questions[number].dropped;
+  *cut = replies->question.dropped;
   for (int i = 0; i < replies->count; i++) {
     const message_t *message = &replies->messages[i];
-    if (message->owner != number || !message->length) continue;
+    if (!message->ours || !message->length) continue;
     *cut |= message->cut;
     size_t gap = used ? 2 : 0;
     size_t length = message->length;
@@ -903,9 +870,9 @@ muse_replies_text(const muse_replies_t *replies, int number, char *text, bool *c
 }
 
 uint32_t
-muse_replies_version(const muse_replies_t *replies, int number)
+muse_replies_version(const muse_replies_t *replies)
 {
-  return replies->questions[number].version;
+  return replies->question.version;
 }
 
 bool

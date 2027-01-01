@@ -10,7 +10,6 @@ static size_t piece;              /* bytes given at a time */
 static muse_replies_t *replies;
 static char text[MUSE_REPLY_TEXT + 1];
 static bool cut;
-static int asked;                 /* the question that the checks are about */
 
 static void
 check(bool holds, const char *what, int line)
@@ -20,9 +19,9 @@ check(bool holds, const char *what, int line)
   printf("FAIL %s, %zu bytes at a time, line %d: %s\n", title, piece, line, what);
 }
 #define CHECK(holds) check(holds, #holds, __LINE__)
-#define TEXT(expected) check((muse_replies_text(replies, asked, text, &cut), strcmp(text, expected) == 0), text, __LINE__)
-#define DONE(now) CHECK(muse_replies_complete(replies, asked, now, false))
-#define NOT_DONE(now) CHECK(!muse_replies_complete(replies, asked, now, false))
+#define TEXT(expected) check((muse_replies_text(replies, text, &cut), strcmp(text, expected) == 0), text, __LINE__)
+#define DONE(now) CHECK(muse_replies_complete(replies, now, false))
+#define NOT_DONE(now) CHECK(!muse_replies_complete(replies, now, false))
 
 static void
 begin(const char *name)
@@ -30,7 +29,7 @@ begin(const char *name)
   title = name;
   muse_replies_free(replies);
   replies = muse_replies_new();
-  asked = muse_replies_ask(replies);
+  muse_replies_ask(replies);
 }
 
 static void
@@ -57,7 +56,7 @@ static void
 acknowledge(void)
 {
   static const char json[] = "{\"ok\":true,\"result\":{\"message_id\":\"note\"}}";
-  CHECK(muse_replies_acknowledge(replies, asked, json, sizeof(json) - 1));
+  CHECK(muse_replies_acknowledge(replies, json, sizeof(json) - 1));
 }
 
 static void
@@ -89,7 +88,7 @@ whose(void)
   END("r1");
   NOT_DONE(2999);
   DONE(3000);
-  CHECK(muse_replies_complete(replies, asked, 0, true));
+  CHECK(muse_replies_complete(replies, 0, true));
   TEXT("Let me see.");
 
   begin("events before Muse returned the message id");
@@ -336,161 +335,52 @@ work(void)
   TEXT("");
 }
 
-/* One more question, whose message has this id. */
-static int
+/* The next question, whose message has this id. */
+static void
 ask(const char *id)
 {
   char json[80];
-  int number = muse_replies_ask(replies);
+  muse_replies_ask(replies);
   int length = snprintf(json, sizeof(json), "{\"message_id\":\"%s\"}", id);
-  CHECK(number >= 0 && muse_replies_acknowledge(replies, number, json, (size_t)length));
-  return number;
+  CHECK(muse_replies_acknowledge(replies, json, (size_t)length));
 }
 
 #define USER(id) event("message.user", "\"message_id\":\"" id "\"", 0)
 #define REST(now) event("agent.status", "\"activity_code\":\"idle\"", now)
 #define WORK(now) event("agent.status", "\"activity_code\":\"working\"", now)
+#define REPLY(id, shown) event("message.assistant", "\"message_id\":\"" id "\",\"display_text\":\"" shown "\"", 0)
 
 static void
-several(void)
+one_after_another(void)
 {
-  begin("two at once, and the live events name neither");
-  said();
-  int second = ask("two");
-  USER("two");
-  WORK(0);
-  START("r1");
-  PIECE("r1", "For one");
-  END("r1");
-  TEXT("");
-  asked = second;
-  TEXT("");
-  NOT_DONE(100000);
-  STORED("r1", "note", "For one");
-  TEXT("");
-  asked = 0;
-  TEXT("For one");
-  NOT_DONE(100000);
-  START("r2");
-  PIECE("r2", "For two");
-  STORED("r2", "two", "For two.");
-  REST(1000);
-  NOT_DONE(1499);
-  DONE(1500);
-  TEXT("For one");
-  asked = second;
-  DONE(1500);
-  TEXT("For two.");
-
-  begin("two at once, answered the other way round");
-  said();
-  second = ask("two");
-  USER("two");
-  event("delta.message_start", "\"message_id\":\"r2\",\"reply_to_message_id\":\"two\"", 0);
-  event("delta.message_start", "\"message_id\":\"r1\",\"reply_to_message_id\":\"note\"", 0);
-  PIECE("r1", "On");
-  PIECE("r2", "Tw");
-  PIECE("r1", "e");
-  PIECE("r2", "o");
-  TEXT("One");
-  asked = second;
-  TEXT("Two");
-
-  begin("the second comes while the first is answered");
-  said();
-  START("r1");
-  PIECE("r1", "For ");
-  second = ask("two");
-  USER("two");
-  PIECE("r1", "one");
-  END("r1");
-  TEXT("For one");
-  asked = second;
-  TEXT("");
-  asked = 0;
-  REST(0);
-  DONE(500);
-  WORK(600);
-  DONE(600);
-  muse_replies_forget(replies, 0, true);
-  asked = second;
-  START("r2");
-  PIECE("r2", "For two");
-  END("r2");
-  NOT_DONE(100000);
-  TEXT("For two");
-  REST(700);
-  DONE(1200);
-
-  begin("an end that names its question gives it what came before");
-  said();
-  second = ask("two");
-  USER("two");
-  START("r1");
-  PIECE("r1", "For two");
-  event("delta.message_done", "\"message_id\":\"r1\",\"reply_to_message_id\":\"two\"", 0);
-  TEXT("");
-  asked = second;
-  TEXT("For two");
-
-  begin("the ids come last, in the other order");
-  second = muse_replies_ask(replies);
-  USER("note");
-  USER("two");
-  STORED("r1", "note", "One");
-  STORED("r2", "two", "Two");
-  CHECK(muse_replies_acknowledge(replies, second, "{\"message_id\":\"two\"}", 20));
-  TEXT("");
-  acknowledge();
-  TEXT("One");
-  asked = second;
-  TEXT("Two");
-
-  begin("an other id that two have is nobody's");
-  CHECK(muse_replies_acknowledge(replies, 0, "{\"message_id\":\"a\",\"reply_to_message_id\":\"c\"}", 43));
-  second = muse_replies_ask(replies);
-  CHECK(muse_replies_acknowledge(replies, second, "{\"message_id\":\"b\",\"reply_to_message_id\":\"c\"}", 43));
-  STORED("r1", "c", "For whom?");
-  TEXT("");
-  asked = second;
-  TEXT("");
-
-  begin("an answer that was given up comes late");
-  said();
-  WORK(0);
-  muse_replies_forget(replies, 0, false);
-  muse_replies_reopen(replies);
-  asked = ask("two");
-  USER("two");
-  START("r1");
-  PIECE("r1", "For one");
-  END("r1");
-  TEXT("");
-  STORED("r1", "note", "For one");
-  REST(0);
-  TEXT("");
-  NOT_DONE(100000);
-  STORED("r2", "two", "For two");
-  TEXT("For two");
-
-  begin("one that was given up before Muse returned its id");
-  muse_replies_forget(replies, 0, false);
-  muse_replies_reopen(replies);
-  asked = ask("two");
-  USER("two");
-  START("r1");
-  PIECE("r1", "For whom?");
-  TEXT("");
-
-  begin("one after the other, without a word that Muse is at rest");
+  begin("the next question, without a word that Muse is at rest");
   said();
   START("r1");
   PIECE("r1", "One");
   END("r1");
   DONE(3000);
-  muse_replies_forget(replies, 0, true);
-  muse_replies_reopen(replies);
-  asked = ask("two");
+  ask("two");
+  TEXT("");
+  NOT_DONE(100000);
+  USER("two");
+  START("r2");
+  PIECE("r2", "Two");
+  END("r2");
+  PIECE("r1", "!");
+  REPLY("r1", "One!");
+  TEXT("Two");
+  DONE(3000);
+
+  begin("one answer to us and somebody else, and then one to us alone");
+  said();
+  USER("other");
+  START("r1");
+  PIECE("r1", "For both");
+  END("r1");
+  REPLY("r1", "For both");
+  TEXT("");
+  NOT_DONE(100000);
+  ask("two");
   USER("two");
   START("r2");
   PIECE("r2", "Two");
@@ -498,23 +388,60 @@ several(void)
   TEXT("Two");
   DONE(3000);
 
-  begin("as many as can wait, and a long answer for each");
+  begin("somebody else waits for an answer when we ask");
   said();
-  int all[MUSE_REPLY_QUESTIONS] = { asked };
-  static const char *const ids[] = { "note", "q1", "q2", "q3" };
-  static char payload[8 * 1024];
-  for (int i = 1; i < MUSE_REPLY_QUESTIONS; i++) all[i] = ask(ids[i]);
-  CHECK(muse_replies_ask(replies) == -1);
-  for (int i = MUSE_REPLY_QUESTIONS - 1; i >= 0; i--) {
-    int used = snprintf(payload, sizeof(payload), "\"message_id\":\"r%d\",\"reply_to_message_id\":\"%s\",\"display_text\":\"", i, ids[i]);
-    memset(payload + used, 'a' + i, 4096);
-    strcpy(payload + used + 4096, "\"");
-    event("message.assistant", payload, 0);
-  }
-  for (int i = 0; i < MUSE_REPLY_QUESTIONS; i++) {
-    CHECK(muse_replies_text(replies, all[i], text, &cut) == 4096 && !cut);
-    CHECK(text[0] == 'a' + i && text[4095] == 'a' + i);
-  }
+  REPLY("r1", "One");
+  USER("other");
+  ask("two");
+  USER("two");
+  START("r2");
+  PIECE("r2", "For the other");
+  END("r2");
+  TEXT("");
+  START("r3");
+  PIECE("r3", "For");
+  TEXT("");
+  STORED("r3", "two", "For two");
+  TEXT("For two");
+
+  begin("the question before had no answer");
+  said();
+  ask("two");
+  USER("two");
+  REPLY("r1", "Two");
+  TEXT("Two");
+
+  begin("the events start again in the middle of an answer");
+  said();
+  START("r1");
+  PIECE("r1", "On");
+  muse_replies_reopen(replies);
+  REPLY("r1", "One");
+  TEXT("One");
+  DONE(3000);
+
+  begin("the events start again for the next question");
+  said();
+  REPLY("r1", "One");
+  USER("other");
+  muse_replies_ask(replies);
+  muse_replies_reopen(replies);
+  USER("two");
+  REPLY("r2", "Two");
+  CHECK(muse_replies_acknowledge(replies, "{\"message_id\":\"two\"}", 20));
+  TEXT("Two");
+
+  begin("an end that names its question gives it what came before");
+  said();
+  USER("other");
+  START("r1");
+  PIECE("r1", "Yes");
+  TEXT("");
+  event("delta.message_done", "\"message_id\":\"r1\",\"reply_to_message_id\":\"note\"", 0);
+  TEXT("Yes");
+  REST(1000);
+  NOT_DONE(1499);
+  DONE(1500);
 }
 
 static void
@@ -527,10 +454,10 @@ sizes(void)
   for (int i = 0; i < 1500; i++) used += snprintf(payload + used, sizeof(payload) - (size_t)used, "\xe3\x81\x82");
   snprintf(payload + used, sizeof(payload) - (size_t)used, "\"");
   event("message.assistant", payload, 0);
-  CHECK(muse_replies_text(replies, asked, text, &cut) == 4096 && cut);
+  CHECK(muse_replies_text(replies, text, &cut) == 4096 && cut);
   CHECK(memcmp(text + 4093, "\xe3\x81\x82", 4) == 0);
   STORED("r2", "note", "More");
-  CHECK(muse_replies_text(replies, asked, text, &cut) == 4096 && cut);
+  CHECK(muse_replies_text(replies, text, &cut) == 4096 && cut);
   DONE(3000);
 
   begin("two that fill it together");
@@ -541,7 +468,7 @@ sizes(void)
   TEXT(text);
   CHECK(!cut);
   STORED("r2", "note", "abcdef");
-  CHECK(muse_replies_text(replies, asked, text, &cut) == 4096 && cut);
+  CHECK(muse_replies_text(replies, text, &cut) == 4096 && cut);
   CHECK(strcmp(text + 4090, "\n\nabcd") == 0);
 
   begin("a long event of no use");
@@ -578,79 +505,73 @@ sizes(void)
   }
   feed("{\"a\":[\0]}\n", 10, 0);
   TEXT("");
-  CHECK(!muse_replies_acknowledge(replies, asked, "{\"ok\":true}", 11));
+  CHECK(!muse_replies_acknowledge(replies, "{\"ok\":true}", 11));
 }
 
-/* Muse answers questions of this program and of others in any order and at the same time, and at times an event names no
-   question. Each text is the letter of its question, so a wrong letter is an answer that went astray. */
+/* Muse answers a question of this program and several of others in any order and at the same time, and at times an event names
+   no question. Then comes the next one of this program, while others still wait. Each text is the letter of its question, so a wrong letter is an answer that went astray. */
 static void
 any_order(void)
 {
-  enum { ALL = 7, OTHERS = 3 };
-  begin("any order");
+  enum { ALL = 5, TURNS = 4 };
+  static const char *const texts[] = { "aaa", "bbb", "ccc", "ddd", "eee" };
   for (int run = 0; run < 3000; run++) {
-    struct { int number, parts, step; bool returned, seen; } all[ALL];
-    char id[16], payload[160], json[40];
+    struct { int parts, step; bool seen; } all[ALL] = { 0 };
+    char ids[ALL][16], payload[160], json[40];
     srand((unsigned)run);
     begin("any order");
-    muse_replies_forget(replies, asked, true);
+    bool returned = false, working = false;
     for (int i = 0; i < ALL; i++) {
-      all[i].number = i < OTHERS ? -1 : muse_replies_ask(replies);
       all[i].parts = 1 + rand() % 3;
-      all[i].step = 0;
-      all[i].returned = i < OTHERS;
-      all[i].seen = false;
+      snprintf(ids[i], sizeof(ids[i]), "u%d-0", i);
     }
-    bool working = false;
-    for (int left = ALL; left > 0;) {
+    /* Number 0 is ours. */
+    for (int turn = 0; turn < TURNS;) {
       int i = rand() % ALL;
-      snprintf(id, sizeof(id), "u%d", i);
-      if (!all[i].returned && rand() % 3 == 0) {
-        int length = snprintf(json, sizeof(json), "{\"message_id\":\"%s\"}", id);
-        CHECK(muse_replies_acknowledge(replies, all[i].number, json, (size_t)length));
-        all[i].returned = true;
+      if (!returned && rand() % 3 == 0) {
+        int length = snprintf(json, sizeof(json), "{\"message_id\":\"%s\"}", ids[0]);
+        CHECK(muse_replies_acknowledge(replies, json, (size_t)length));
+        returned = true;
       }
       if (!all[i].seen) {
         if (rand() % 4) continue;
-        snprintf(payload, sizeof(payload), "\"message_id\":\"%s\"", id);
+        snprintf(payload, sizeof(payload), "\"message_id\":\"%s\"", ids[i]);
         event("message.user", payload, 0);
         all[i].seen = true;
         continue;
       }
-      if (all[i].step > all[i].parts + 2) continue;
-      if (!working) WORK(0);
-      working = true;
-      int step = all[i].step++;
-      int used = snprintf(payload, sizeof(payload), "\"message_id\":\"r%d\"", i);
-      bool stored = step == all[i].parts + 2;
-      if (stored || rand() % 4 == 0) used += snprintf(payload + used, sizeof(payload) - (size_t)used, ",\"reply_to_message_id\":\"%s\"", id);
-      if (step > 0 && step <= all[i].parts) snprintf(payload + used, sizeof(payload) - (size_t)used, ",\"text\":\"%c\"", 'a' + i);
-      if (stored) snprintf(payload + used, sizeof(payload) - (size_t)used, ",\"display_text\":\"%.*s\"", all[i].parts, (const char *[]){ "aaa", "bbb", "ccc", "ddd", "eee", "fff", "ggg" }[i]);
-      event(step == 0 ? "delta.message_start" : stored ? "message.assistant" : step > all[i].parts ? "delta.message_done" : "delta.text_append", payload, 0);
-      if (stored) left--;
-      for (int q = OTHERS; q < ALL; q++) {
-        muse_replies_text(replies, all[q].number, text, &cut);
-        for (const char *c = text; *c; c++) CHECK(*c == 'a' + q);
+      bool stored = all[i].step == all[i].parts + 2;
+      if (all[i].step <= all[i].parts + 2) {
+        if (!working) WORK(0);
+        working = true;
+        int step = all[i].step++;
+        int used = snprintf(payload, sizeof(payload), "\"message_id\":\"r%s\"", ids[i]);
+        if (stored || rand() % 4 == 0) used += snprintf(payload + used, sizeof(payload) - (size_t)used, ",\"reply_to_message_id\":\"%s\"", ids[i]);
+        if (step > 0 && step <= all[i].parts) snprintf(payload + used, sizeof(payload) - (size_t)used, ",\"text\":\"%c\"", 'a' + i);
+        if (stored) snprintf(payload + used, sizeof(payload) - (size_t)used, ",\"display_text\":\"%.*s\"", all[i].parts, texts[i]);
+        event(step == 0 ? "delta.message_start" : stored ? "message.assistant" : step > all[i].parts ? "delta.message_done" : "delta.text_append", payload, 0);
       }
+      muse_replies_text(replies, text, &cut);
+      for (const char *c = text; *c; c++) CHECK(*c == 'a');
       bool open = false;
       for (int q = 0; q < ALL; q++) open |= all[q].seen && all[q].step <= all[q].parts + 2;
       if (!open && rand() % 2) {
         REST(0);
         working = false;
       }
-    }
-    REST(0);
-    for (int q = OTHERS; q < ALL; q++) {
-      asked = all[q].number;
-      if (!all[q].returned) {
-        int length = snprintf(json, sizeof(json), "{\"message_id\":\"u%d\"}", q);
-        CHECK(muse_replies_acknowledge(replies, asked, json, (size_t)length));
+      /* Somebody else has more to say. */
+      if (i > 0 && all[i].step > all[i].parts + 2 && rand() % 4 == 0) {
+        all[i].step = 0;
+        all[i].seen = false;
+        snprintf(ids[i], sizeof(ids[i]), "u%d-%d", i, rand());
       }
-    }
-    for (int q = OTHERS; q < ALL; q++) {
-      asked = all[q].number;
-      DONE(500);
-      CHECK((int)muse_replies_text(replies, asked, text, &cut) == all[q].parts && text[0] == 'a' + q && !cut);
+      if (all[0].step <= all[0].parts + 2 || !returned) continue;
+      CHECK((int)muse_replies_text(replies, text, &cut) == all[0].parts && !cut);
+      all[0].step = 0;
+      all[0].seen = returned = false;
+      all[0].parts = 1 + rand() % 3;
+      snprintf(ids[0], sizeof(ids[0]), "u0-%d", ++turn);
+      muse_replies_ask(replies);
     }
   }
 }
@@ -664,7 +585,7 @@ main(void)
     whose();
     texts();
     work();
-    several();
+    one_after_another();
     sizes();
   }
   any_order();

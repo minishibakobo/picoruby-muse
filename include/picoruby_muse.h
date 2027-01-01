@@ -11,6 +11,7 @@ extern "C" {
 
 #define MUSE_MAX_COMMANDS 8
 #define MUSE_MAX_REQUESTS 8
+#define MUSE_MAX_QUESTIONS 4
 #define MUSE_JSON_DEPTH 8
 
 typedef struct {
@@ -44,7 +45,7 @@ bool MUSE_fail(int slot, const char *code, const char *message);
 bool MUSE_connected(void);
 bool MUSE_say(const char *text);
 /* MUSE_say, and the answer comes from MUSE_take_answer with this id, in parts if partial, until its state is not PARTIAL.
-   False if as many wait as can. */
+   Muse gets one question at a time, and timeout_ms counts from then. False if as many wait as can. */
 bool MUSE_ask(int id, const char *text, bool partial, uint32_t timeout_ms);
 bool MUSE_take_answer(muse_answer_t *answer);
 

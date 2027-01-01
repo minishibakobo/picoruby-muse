@@ -53,5 +53,10 @@ task :test do
   reply_test = "#{__dir__}/build/picotest/reply_test"
   sh "cc", "-Wall", "-o", reply_test, "#{__dir__}/../test/reply_test.c", "#{__dir__}/../src/reply.c"
   sh reply_test
+  sdk = "#{__dir__}/build/muse-gadget-sdk/esp32"
+  port_test = "#{__dir__}/build/picotest/port_test"
+  sh "cc", "-Wall", "-o", port_test, *%W[test/stub #{sdk}/tests/link_fakes #{sdk}/main].map { |dir| "-I#{dir}" },
+     "test/port_test.c", "src/reply.c", "#{sdk}/tests/link_fakes/cJSON.c", "-lm", chdir: "#{__dir__}/.."
+  sh port_test
   ruby "test/picotest.rb", picoruby, vm, chdir: "#{__dir__}/.."
 end
