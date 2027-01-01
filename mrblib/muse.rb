@@ -35,14 +35,15 @@ module Muse
 
   def self.say(text, partial: false, timeout_ms: REPLY_TIMEOUT_MS, &block)
     return _say(text) unless block
-    return false if @on_reply
+    question = [block, nil]
+    id = question.object_id
     sent = false
     begin
-      @heard = nil
-      @on_reply = block
-      sent = _ask(text, partial, timeout_ms)
+      # Before it is sent: the answer can come to another Task.
+      (@questions ||= {})[id] = question
+      sent = _ask(id, text, partial, timeout_ms)
     ensure
-      @on_reply = nil unless sent
+      @questions.delete(id) unless sent
     end
     sent
   end
@@ -71,12 +72,11 @@ module Muse
     types
   end
 
-  def self._hear(text, state, cut)
-    return if state.nil? && text == @heard
-    @heard = text
-    block = @on_reply
-    # The block may say the next thing.
-    @on_reply = nil if state
+  def self._hear(id, text, state, cut)
+    block, heard = question = @questions[id]
+    return if state.nil? && text == heard
+    question[1] = text
+    @questions.delete(id) if state
     block.call(Reply.new(text, state, cut))
   rescue Exception => e
     puts "muse: #{e.class}: #{e.message}"

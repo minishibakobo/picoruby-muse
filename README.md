@@ -155,10 +155,13 @@ After an error, `text` holds what had arrived, which may be empty. Your message 
 answer can still be in the chat.
 
 - The block runs in `Muse.run`, between the commands. `Muse.say` itself does not wait.
-- One answer is waited for at a time. Until then, `Muse.say` with a block returns `false` and sends nothing. Without a block
-  it still sends. The block may say the next thing once the answer is whole.
-- You get answers to your own message, not to what you or others write in the chat. If two messages come at the same moment,
-  a part can belong to the other one.
+- Up to 4 answers are waited for at the same time, and each comes to the block of its own message. A fifth `Muse.say` with a
+  block returns `false` and sends nothing. Without a block it still sends. A block may say the next thing.
+- Your block gets the answer to its own message, not to what you or others write in the chat. While Muse has several messages
+  to answer, an answer that does not tell which one it is for is not guessed: it comes once Muse tells, without parts before.
+  If Muse never tells, the wait ends in `:timeout`.
+- When several wait, an answer can come only after Muse is done with the others too.
+- `Muse.say` can take a second when several messages are sent at once.
 - The block gets the whole answer about half a second after Muse is done. If Muse does not tell that it is done, that is after
   3 quiet seconds.
 
@@ -182,9 +185,10 @@ end
 - `call` calls a command and returns what Muse gets. After an error, that is a Hash with `"ok" => false` and `"error"`.
 - `messages` holds what your program sent with `Muse.say`. `commands` holds the names of its commands.
 - `reply` answers a `Muse.say` that has a block: `muse.reply("No rain today.")`. With `done: false`, the text is the answer so
-  far, and with `cut: true` it is the beginning of a long one. `no_reply(:timeout)` ends the wait with an error, and
-  `waiting?` tells whether your program waits.
-- `disconnect` ends the connection. Then `Muse.say` returns `false`, and an answer that was waited for ends in
+  far, and with `cut: true` it is the beginning of a long one. `no_reply(:timeout)` ends the wait with an error. Both are for
+  the oldest message that waits, or for the one you name: `muse.reply("Yes", to: "Is it going to rain today?")`. `waiting`
+  holds the messages that wait, and `waiting?` tells whether there are any.
+- `disconnect` ends the connection. Then `Muse.say` returns `false`, and the answers that were waited for end in
   `:disconnected`.
 
 It does not check `timeout_ms`: a block that takes too long still answers, and a wait for an answer does not end by itself.

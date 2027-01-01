@@ -96,19 +96,46 @@ class MuseTest < Picotest::Test
     assert_equal true, replies[0].done?
   end
 
-  def test_one_reply_is_waited_for_at_a_time
-    second = nil
+  def test_each_reply_reaches_the_block_of_its_own_question
+    heard = []
     muse = Muse::Mock.new do
-      Muse.say("One") { |reply| Muse.say("After #{reply.text}") { |next_reply| second = next_reply.text } }
-      Muse.say("Two") { |reply| second = "never" } and raise "said"
-      Muse.say("Three")
+      ["One", "Two", "Three"].each do |text|
+        Muse.say(text, partial: text == "Two") { |reply| heard << [text, reply.text, reply.error] }
+      end
       Muse.run
     end
-    assert_equal ["One", "Three"], muse.messages
+    assert_equal ["One", "Two", "Three"], muse.waiting
+    muse.reply("2", to: "Two", done: false)
+    muse.reply("3", to: "Three")
+    muse.reply("2!", to: "Two")
+    muse.no_reply(:timeout, to: "One")
+    assert_equal [["Two", "2", nil], ["Three", "3", nil], ["Two", "2!", nil], ["One", "", :timeout]], heard
+    assert_raise(Muse::Error) { muse.reply("3", to: "Three") }
+  end
+
+  def test_four_replies_are_waited_for_and_the_block_can_say_the_next_thing
+    said = []
+    muse = Muse::Mock.new do
+      5.times do |number|
+        said << Muse.say("Same") { |reply| Muse.say("After #{number}") { |next_reply| } }
+      end
+      said << Muse.say("Without a block")
+      Muse.run
+    end
+    assert_equal [true, true, true, true, false, true], said
     muse.reply("1")
-    assert_equal ["One", "Three", "After 1"], muse.messages
-    muse.reply("2")
-    assert_equal "2", second
+    assert_equal ["Same", "Same", "Same", "After 0"], muse.waiting
+  end
+
+  def test_a_lost_connection_ends_every_wait
+    errors = []
+    muse = Muse::Mock.new do
+      2.times { |number| Muse.say("Hello") { |reply| errors << [number, reply.error] } }
+      Muse.run
+    end
+    muse.disconnect
+    assert_equal [[0, :disconnected], [1, :disconnected]], errors
+    assert_equal [], muse.waiting
   end
 
   def test_a_block_is_not_called_for_what_was_not_said

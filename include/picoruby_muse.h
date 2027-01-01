@@ -29,6 +29,7 @@ typedef enum {
 } muse_answer_state_t;
 
 typedef struct {
+  int id;
   const char *text; /* valid until the next MUSE_take_answer */
   bool cut;
   muse_answer_state_t state;
@@ -42,9 +43,9 @@ bool MUSE_reply(int slot, cJSON *payload);
 bool MUSE_fail(int slot, const char *code, const char *message);
 bool MUSE_connected(void);
 bool MUSE_say(const char *text);
-/* MUSE_say, and the answer comes from MUSE_take_answer, in parts if partial, until its state is not PARTIAL.
-   False while an earlier one waits. */
-bool MUSE_ask(const char *text, bool partial, uint32_t timeout_ms);
+/* MUSE_say, and the answer comes from MUSE_take_answer with this id, in parts if partial, until its state is not PARTIAL.
+   False if as many wait as can. */
+bool MUSE_ask(int id, const char *text, bool partial, uint32_t timeout_ms);
 bool MUSE_take_answer(muse_answer_t *answer);
 
 /* SDK's session task. */

@@ -14,7 +14,7 @@ Task.new(name: "key2") do
         puts "no answer: #{reply.error}"
       end
     end
-    puts "not sent: no connection, or the last answer is still to come" unless said
+    puts "not sent: no connection, or 4 answers are still to come" unless said
     sleep_ms 20 until key2.high?
   end
 end

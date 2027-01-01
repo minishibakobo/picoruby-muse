@@ -6,6 +6,7 @@ module Muse
     MAX_DEPTH = 8
     MAX_KEY = 63
     MAX_TURNS = 10
+    MAX_QUESTIONS = 4
 
     # Runs the program in the file until it waits for Muse.
     def self.run(path, connected: true)
@@ -18,6 +19,7 @@ module Muse
     def initialize(program = nil, connected: true, &block)
       @connected = connected
       @messages = []
+      @waiting = []
       @commands = []
       @text = 0
       Muse.mock = self
@@ -34,30 +36,34 @@ module Muse
       self
     end
 
-    # The connection ends, and with it the wait for an answer.
+    # The connection ends, and with it the wait for every answer.
     def disconnect
       @connected = false
-      no_reply(:disconnected) if waiting?
+      no_reply(:disconnected) while waiting?
       self
     end
 
-    # Whether the program waits for the answer to a Muse.say with a block.
-    def waiting?
-      @waiting ? true : false
+    # What the program has said with a block and waits to have answered, oldest first.
+    def waiting
+      @waiting.map { |question| question[:said] }
     end
 
-    # Answers the Muse.say that waits. With done: false, the text is the answer so far, and more comes.
-    def reply(text, done: true, cut: false)
-      raise Error, "no Muse.say waits for an answer" unless waiting?
-      @said = text
-      hear(text, done ? :done : nil, cut) if done || @partial
+    def waiting?
+      !@waiting.empty?
+    end
+
+    # Answers the oldest Muse.say that waits, or the one that said to:. With done: false, the text is the answer so far, and
+    # more comes.
+    def reply(text, to: nil, done: true, cut: false)
+      question = question_of(to)
+      question[:heard] = text
+      hear(question, done ? :done : nil, cut) if done || question[:partial]
       self
     end
 
     # The answer does not come, or stops: :timeout, :disconnected, :refused or :too_long.
-    def no_reply(error = :timeout)
-      raise Error, "no Muse.say waits for an answer" unless waiting?
-      hear(@said, error, false)
+    def no_reply(error = :timeout, to: nil)
+      hear(question_of(to), error, false)
       self
     end
 
@@ -135,17 +141,16 @@ module Muse
       @connected
     end
 
-    def ask(text, partial)
-      return false if waiting? || !say(text)
-      @partial = partial
-      @said = ""
-      @waiting = true
+    def ask(id, text, partial)
+      return false if @waiting.size == MAX_QUESTIONS || !say(text)
+      @waiting << { id: id, said: text, partial: partial, heard: "" }
+      true
     end
 
     def take_answer
-      heard = @heard
-      @heard = nil
-      heard
+      answer = @answer_to_say
+      @answer_to_say = nil
+      answer
     end
 
     def say(text)
@@ -156,10 +161,15 @@ module Muse
 
     private
 
-    def hear(text, state, cut)
+    def question_of(said)
+      question = said ? @waiting.find { |waiting| waiting[:said] == said } : @waiting[0]
+      question or raise Error, "no Muse.say waits for this answer: #{waiting.inspect}"
+    end
+
+    def hear(question, state, cut)
       raise Error, "the program cannot hear; does it call Muse.run?" unless @program
-      @waiting = false if state
-      @heard = [text, state, cut]
+      @waiting.delete(question) if state
+      @answer_to_say = [question[:id], question[:heard], state, cut]
       @idle = false
       go_on
     end
@@ -176,13 +186,7 @@ module Muse
   end
 
   class << self
-    attr_reader :mock
-
-    # A new test does not wait for the answer of the one before.
-    def mock=(mock)
-      @on_reply = nil
-      @mock = mock
-    end
+    attr_accessor :mock
 
     def _add_command(name, description, required, optional, timeout_ms)
       mock.add_command(name, description, required, optional)
@@ -214,8 +218,8 @@ module Muse
       mock.say(text)
     end
 
-    def _ask(text, partial, timeout_ms)
-      mock.ask(text, partial)
+    def _ask(id, text, partial, timeout_ms)
+      mock.ask(id, text, partial)
     end
 
     def _take_answer

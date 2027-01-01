@@ -21,7 +21,7 @@ Note the time between the end of the answer in the chat and its line in the log.
 | | do | in the log |
 |---|---|---|
 | 1 | press KEY2 once | `Muse: ` and the sentence that is in the chat, about half a second after it. About 3 seconds also works: Muse then did not say that it was at rest |
-| 2 | press KEY2 twice, quickly | one answer, and `not sent:` for the second press |
+| 2 | press KEY2 twice, quickly | two answers. The second can come with the first |
 | 3 | press KEY2, and at once write something else in the chat on your phone | only the answer to the message of the key |
 | 4 | press KEY2 and unplug the Wi-Fi router at once | `no answer: disconnected`, later a green LED again, and 1 works |
 | 5 | press KEY2 ten times, each after the answer | ten answers. No `session buffer alloc failed`, no `WS frame too large`, no restart |
@@ -34,5 +34,5 @@ Note the time between the end of the answer in the chat and its line in the log.
 |---|---|
 | `no answer: too_long` | Muse sent more at once than the board can receive. Keep the lines before it: `WS frame too large` has the size |
 | `no answer: refused` | the line `Muse.say:` before it has the HTTP status |
-| `no answer: timeout` | the answer was not recognized as ours or as whole. Note what was in the chat, and when |
+| `no answer: timeout` | the answer was not recognized as ours or as whole. With several messages at once, Muse may not have told which one it answered. Note what was in the chat, and when |
 | `session buffer alloc failed` | not enough memory for the session: make `CONFIG_MUSE_RUBY_HEAP_KB` smaller in `firmware/sdkconfig.dualkey` |

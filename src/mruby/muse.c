@@ -229,9 +229,9 @@ mrb_s__ask(mrb_state *mrb, mrb_value self)
 {
   const char *text;
   mrb_bool partial;
-  mrb_int timeout_ms;
-  mrb_get_args(mrb, "zbi", &text, &partial, &timeout_ms);
-  return mrb_bool_value(MUSE_ask(text, partial, (uint32_t)timeout_ms));
+  mrb_int id, timeout_ms;
+  mrb_get_args(mrb, "izbi", &id, &text, &partial, &timeout_ms);
+  return mrb_bool_value(MUSE_ask((int)id, text, partial, (uint32_t)timeout_ms));
 }
 
 static mrb_value
@@ -248,7 +248,8 @@ mrb_s__take_answer(mrb_state *mrb, mrb_value self)
   case MUSE_ANSWER_REFUSED: state = mrb_symbol_value(MRB_SYM(refused)); break;
   case MUSE_ANSWER_TOO_LONG: state = mrb_symbol_value(MRB_SYM(too_long)); break;
   }
-  mrb_value taken = mrb_ary_new_capa(mrb, 3);
+  mrb_value taken = mrb_ary_new_capa(mrb, 4);
+  mrb_ary_push(mrb, taken, mrb_int_value(mrb, answer.id));
   mrb_ary_push(mrb, taken, mrb_str_new_cstr(mrb, answer.text));
   mrb_ary_push(mrb, taken, state);
   mrb_ary_push(mrb, taken, mrb_bool_value(answer.cut));
@@ -266,7 +267,7 @@ mrb_picoruby_muse_gem_init(mrb_state *mrb)
   mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_fail), mrb_s__fail, MRB_ARGS_REQ(3));
   mrb_define_module_function_id(mrb, module_Muse, MRB_SYM_Q(connected), mrb_s_connected_p, MRB_ARGS_NONE());
   mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_say), mrb_s__say, MRB_ARGS_REQ(1));
-  mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_ask), mrb_s__ask, MRB_ARGS_REQ(3));
+  mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_ask), mrb_s__ask, MRB_ARGS_REQ(4));
   mrb_define_module_function_id(mrb, module_Muse, MRB_SYM(_take_answer), mrb_s__take_answer, MRB_ARGS_NONE());
 }
 

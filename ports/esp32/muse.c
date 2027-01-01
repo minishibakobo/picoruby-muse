@@ -8,6 +8,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
+#include <freertos/task.h>
 #include <identity.h>
 #include <noise_control.h>
 
@@ -15,6 +16,8 @@
 #define MAX_COMMAND_TEXT 1536
 // Muse waits this much longer than the gadget, so that it gets the gadget's own timeout.
 #define MUSE_WAITS_LONGER_MS 2000
+// How long Muse.say waits until Muse has taken the messages before.
+#define ROOM_WAIT_MS 1000
 
 static const char *TAG = "muse_ruby";
 
@@ -352,24 +355,34 @@ MUSE_say(const char *text)
   return id != 0;
 }
 
-// The message whose answer the program waits for. The session task writes to it, so it is used with the lock held,
-// except for the ids of the requests and the last members, which only the VM task touches.
-static struct {
-  muse_reply_t *reply;            // NULL: none waits
-  uint32_t generation;            // callbacks of an earlier one are dropped
+// Questions whose answers the program waits for. They share one request for the events. The session task writes here, so
+// it is used with the lock held, except for what only the VM task touches: the ids of requests and the last members of a
+// question.
+typedef struct {
+  bool used;
   char returned[1024];            // what Muse returned for the message
   size_t returned_length;
   bool returned_all;
-  bool at_end;                    // the events ended
-  int event_status;
   muse_answer_state_t failure;    // PARTIAL: none
+  void *context;                  // of its callbacks
   int64_t message_id;
-  int64_t events_id;
-  int64_t deadline;
+  int id;
   bool partial;
+  int64_t deadline;
   uint32_t version;
-  char *text;
-} asked;
+} question_t;
+
+static question_t questions[MUSE_REPLY_QUESTIONS];
+static muse_replies_t *replies;
+static uint32_t generation;       // makes each context a new one, so that callbacks of earlier requests are dropped
+static struct {
+  bool open;
+  bool at_end;
+  int status;
+  muse_answer_state_t failure;    // PARTIAL: none
+  void *context;
+  int64_t id;
+} events;
 
 static int64_t
 now_ms(void)
@@ -378,17 +391,10 @@ now_ms(void)
 }
 
 static muse_answer_state_t
-failure_of(int status)
-{
-  return status > 0 ? MUSE_ANSWER_REFUSED : status == NOISE_CTRL_REQ_TOO_LARGE ? MUSE_ANSWER_TOO_LONG : MUSE_ANSWER_DISCONNECTED;
-}
-
-// With the lock held. The first failure counts.
-static void
-fail_answer(const char *what, int status)
+failure_of(const char *what, int status)
 {
   ESP_LOGW(TAG, "Muse.say: %s: %d", what, status);
-  if (asked.failure == MUSE_ANSWER_PARTIAL) asked.failure = failure_of(status);
+  return status > 0 ? MUSE_ANSWER_REFUSED : status == NOISE_CTRL_REQ_TOO_LARGE ? MUSE_ANSWER_TOO_LONG : MUSE_ANSWER_DISCONNECTED;
 }
 
 static void
@@ -396,19 +402,21 @@ on_returned(void *context, int status, const uint8_t *data, size_t length, bool 
 {
   on_said(NULL, status, data, length, end);
   take_lock();
-  if (asked.reply && (uint32_t)(uintptr_t)context == asked.generation && !asked.returned_all) {
+  int number = (int)((uintptr_t)context % MUSE_REPLY_QUESTIONS);
+  question_t *question = &questions[number];
+  if (question->used && context == question->context && !question->returned_all) {
     if (status < 0 || status >= 300) {
-      asked.returned_all = true;
-      fail_answer("the message", status);
+      question->failure = failure_of("the message", status);
+      question->returned_all = true;
     }
     else {
-      size_t room = sizeof(asked.returned) - asked.returned_length;
+      size_t room = sizeof(question->returned) - question->returned_length;
       if (length > room) length = room;
-      if (length) memcpy(asked.returned + asked.returned_length, data, length);
-      asked.returned_length += length;
-      if (end) {
-        asked.returned_all = true;
-        if (!muse_reply_acknowledge(asked.reply, asked.returned, asked.returned_length)) fail_answer("no message id", 200);
+      if (length) memcpy(question->returned + question->returned_length, data, length);
+      question->returned_length += length;
+      question->returned_all = end;
+      if (end && !muse_replies_acknowledge(replies, number, question->returned, question->returned_length)) {
+        question->failure = failure_of("no message id", 200);
       }
     }
   }
@@ -419,96 +427,146 @@ static void
 on_events(void *context, int status, const uint8_t *data, size_t length, bool end)
 {
   take_lock();
-  if (asked.reply && (uint32_t)(uintptr_t)context == asked.generation && !asked.at_end) {
-    if (status > 0) asked.event_status = status;
-    if (status >= 0 && asked.event_status == 200 && length) {
-      muse_reply_feed(asked.reply, (const char *)data, length, now_ms());
-    }
-    if (status < 0 || asked.event_status != 200) {
-      asked.at_end = true;
-      fail_answer("the events", status < 0 ? status : asked.event_status);
-    }
-    else if (end) {
-      asked.at_end = true;
-    }
+  if (events.open && context == events.context && !events.at_end) {
+    if (status > 0) events.status = status;
+    if (status >= 0 && events.status == 200 && length) muse_replies_feed(replies, (const char *)data, length, now_ms());
+    if (status < 0 || events.status != 200) events.failure = failure_of("the events", status < 0 ? status : events.status);
+    events.at_end = end || events.failure != MUSE_ANSWER_PARTIAL;
   }
   give_lock();
 }
 
-static void
-end_answer(void)
+static bool
+any_waits(void)
 {
+  for (int i = 0; i < MUSE_REPLY_QUESTIONS; i++) {
+    if (questions[i].used) return true;
+  }
+  return false;
+}
+
+// The last question that goes ends the events too.
+static void
+end_question(int number, bool whole)
+{
+  question_t *question = &questions[number];
   take_lock();
-  muse_reply_t *reply = asked.reply;
-  asked.reply = NULL;
-  asked.generation++;
+  muse_replies_forget(replies, number, whole);
+  bool returned = question->returned_all;
+  question->used = false;
+  bool last = !any_waits();
+  if (last) events.open = false;
   give_lock();
-  muse_reply_free(reply);
-  if (asked.events_id) noise_ctrl_req_cancel(asked.events_id);
-  if (asked.message_id) noise_ctrl_req_cancel(asked.message_id);
-  asked.events_id = asked.message_id = 0;
+  if (question->message_id && !returned) noise_ctrl_req_cancel(question->message_id);
+  if (last && events.id && !events.at_end) noise_ctrl_req_cancel(events.id);
+  if (last) events.id = 0;
+}
+
+static bool
+open_events(void)
+{
+  // The names that the SDK's own chat uses.
+  static const char *const headers[] = {
+    "x-app-id", "hatch-web", "Content-Type", "application/json", "Accept", "application/x-ndjson", NULL
+  };
+  if (events.open) return true;
+  take_lock();
+  muse_replies_reopen(replies);
+  events.open = true;
+  events.at_end = false;
+  events.status = 0;
+  events.failure = MUSE_ANSWER_PARTIAL;
+  void *context = events.context = (void *)(uintptr_t)++generation;
+  give_lock();
+  events.id = post("/chat/subscribe", headers, "{}", on_events, context);
+  return events.id != 0;
+}
+
+// The SDK's session carries 3 requests at once: the events, and the messages that Muse has not taken yet.
+static bool
+wait_for_room(void)
+{
+  for (int waited = 0; waited <= ROOM_WAIT_MS; waited += 10) {
+    int sending = 0;
+    take_lock();
+    for (int i = 0; i < MUSE_REPLY_QUESTIONS; i++) sending += questions[i].used && !questions[i].returned_all;
+    give_lock();
+    if (sending < 2) return true;
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  return false;
 }
 
 bool
-MUSE_ask(const char *text, bool partial, uint32_t timeout_ms)
+MUSE_ask(int id, const char *text, bool partial, uint32_t timeout_ms)
 {
-  // The names that the SDK's own chat uses.
-  static const char *const event_headers[] = {
-    "x-app-id", "hatch-web", "Content-Type", "application/json", "Accept", "application/x-ndjson", NULL
-  };
-  if (asked.reply) return false;
+  if (!replies) replies = muse_replies_new();
+  if (!replies || (events.open && events.at_end) || !wait_for_room()) return false;
   char *body = message_body(text);
-  muse_reply_t *reply = body ? muse_reply_new() : NULL;
-  if (!asked.text) asked.text = malloc(MUSE_REPLY_TEXT + 1);
-  if (!reply || !asked.text) {
-    cJSON_free(body);
-    muse_reply_free(reply);
-    return false;
-  }
+  if (!body) return false;
   take_lock();
-  asked.reply = reply;
-  void *context = (void *)(uintptr_t)++asked.generation;
-  asked.returned_length = 0;
-  asked.returned_all = asked.at_end = false;
-  asked.event_status = 0;
-  asked.failure = MUSE_ANSWER_PARTIAL;
+  int number = muse_replies_ask(replies);
+  void *context = NULL;
+  if (number >= 0) {
+    context = (void *)(uintptr_t)(++generation * MUSE_REPLY_QUESTIONS + (uint32_t)number);
+    questions[number] = (question_t){
+      .used = true, .context = context, .id = id, .partial = partial, .deadline = now_ms() + timeout_ms
+    };
+  }
   give_lock();
-  asked.partial = partial;
-  asked.version = 0;
-  asked.deadline = now_ms() + timeout_ms;
-  // The events first, so that the answer cannot come before them.
-  asked.events_id = post("/chat/subscribe", event_headers, "{}", on_events, context);
-  if (asked.events_id) asked.message_id = post("/chat/stream", message_headers, body, on_returned, context);
+  bool sent = false;
+  if (number >= 0) {
+    // The events first, so that the answer cannot come before them.
+    if (open_events()) questions[number].message_id = post("/chat/stream", message_headers, body, on_returned, context);
+    sent = questions[number].message_id != 0;
+    if (!sent) end_question(number, true);
+  }
   cJSON_free(body);
-  if (asked.message_id) return true;
-  end_answer();
-  return false;
+  return sent;
+}
+
+// With the lock held.
+static muse_answer_state_t
+state_of(int number, int64_t now)
+{
+  const question_t *question = &questions[number];
+  // A connection that is lost after the whole answer takes nothing from it.
+  if (muse_replies_complete(replies, number, now, events.at_end)) return MUSE_ANSWER_DONE;
+  if (question->failure != MUSE_ANSWER_PARTIAL) return question->failure;
+  if (events.failure != MUSE_ANSWER_PARTIAL) return events.failure;
+  if (events.at_end && question->returned_all) return MUSE_ANSWER_DISCONNECTED;
+  if (now < question->deadline) return MUSE_ANSWER_PARTIAL;
+  return muse_replies_skipped(replies) ? MUSE_ANSWER_TOO_LONG : MUSE_ANSWER_TIMEOUT;
 }
 
 bool
 MUSE_take_answer(muse_answer_t *answer)
 {
-  if (!asked.reply) {
-    free(asked.text);
-    asked.text = NULL;
+  static char *text;
+  static int last;
+  if (!any_waits()) {
+    free(text);
+    text = NULL;
     return false;
   }
-  take_lock();
-  int64_t now = now_ms();
-  // A connection that is lost after the whole answer takes nothing from it.
-  bool over = asked.at_end || asked.failure != MUSE_ANSWER_PARTIAL;
-  answer->state = MUSE_ANSWER_PARTIAL;
-  if (muse_reply_complete(asked.reply, now, over)) answer->state = MUSE_ANSWER_DONE;
-  else if (asked.failure != MUSE_ANSWER_PARTIAL) answer->state = asked.failure;
-  else if (asked.at_end && asked.returned_all) answer->state = MUSE_ANSWER_DISCONNECTED;
-  else if (now >= asked.deadline) answer->state = muse_reply_skipped(asked.reply) ? MUSE_ANSWER_TOO_LONG : MUSE_ANSWER_TIMEOUT;
-  uint32_t version = muse_reply_version(asked.reply);
-  bool news = answer->state != MUSE_ANSWER_PARTIAL || (asked.partial && version != asked.version);
-  size_t length = news ? muse_reply_text(asked.reply, asked.text, &answer->cut) : 0;
-  asked.version = version;
-  give_lock();
-  answer->text = asked.text;
-  if (answer->state != MUSE_ANSWER_PARTIAL) end_answer();
-  else if (length == 0) return false;
-  return news;
+  if (!text && !(text = malloc(MUSE_REPLY_TEXT + 1))) return false;
+  for (int i = 0; i < MUSE_REPLY_QUESTIONS; i++) {
+    last = (last + 1) % MUSE_REPLY_QUESTIONS;
+    question_t *question = &questions[last];
+    if (!question->used) continue;
+    take_lock();
+    muse_answer_state_t state = state_of(last, now_ms());
+    uint32_t version = muse_replies_version(replies, last);
+    bool news = state != MUSE_ANSWER_PARTIAL || (question->partial && version != question->version);
+    size_t length = news ? muse_replies_text(replies, last, text, &answer->cut) : 0;
+    question->version = version;
+    give_lock();
+    if (state == MUSE_ANSWER_PARTIAL && length == 0) continue;
+    answer->id = question->id;
+    answer->text = text;
+    answer->state = state;
+    if (state != MUSE_ANSWER_PARTIAL) end_question(last, state == MUSE_ANSWER_DONE || state == MUSE_ANSWER_REFUSED);
+    return true;
+  }
+  return false;
 }
