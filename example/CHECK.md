@@ -25,7 +25,7 @@ Note the time between the end of the answer in the chat and its line in the log.
 | 3 | press KEY2, and at once write something else in the chat on your phone | only the answer to the message of the key |
 | 4 | press KEY2 and unplug the Wi-Fi router at once | `no answer: disconnected`, later a green LED again, and 1 works |
 | 5 | press KEY2 ten times, each after the answer | ten answers. No `session buffer alloc failed`, no `WS frame too large`, no restart |
-| 6 | put `Write a story of 1000 words.` into `ask.rb`, build, flash, press KEY2 | the beginning of the story, up to 4,096 bytes |
+| 6 | put `Write a story of 1000 words.` into `ask.rb`, build, flash, press KEY2 | the beginning of the story, up to 4,096 bytes. No `too_long` and no `WS frame too large`: the setting of [`sdk-option.patch`](sdk-option.patch) works |
 | 7 | `picorake build` and `picorake flash`, then the two commands of [step 4](README.md#4-pair-it-with-muse) | the same results as there |
 
 ## If something else comes

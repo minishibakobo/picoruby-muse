@@ -1,7 +1,4 @@
-#ifdef MUSE_RUBY_CHOSE_BUFFERS
-#undef CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341
-#endif
-static_assert(SVC_FRAME_SCRATCH >= 17 * 1024 && WS_RX_BUF_SIZE >= 17 * 1024, "no room for the events of the chat");
+static_assert(SVC_FRAME_SCRATCH >= 17 * 1024 && WS_RX_BUF_SIZE >= 17 * 1024, "no room for the events of the chat: see sdk-option.patch");
 
 static void muse_ruby_add(void *context, const char *name, const char *description,
                           cJSON *required, cJSON *optional, uint32_t timeout_ms) {

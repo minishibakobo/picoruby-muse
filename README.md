@@ -223,8 +223,9 @@ of your own, these are the parts to connect:
    registers its commands, call `MUSE_each_command` and add each one to the SDK's list. When it gets a command, call
    `MUSE_invoke`, which queues the call and returns at once, or returns false for a command that is not Ruby's. Both are in
    [`include/picoruby_muse.h`](include/picoruby_muse.h). `Muse.say` needs the SDK's `CONFIG_HOMEHUB_DAEMON_REQUESTS`, which is
-   on by default. Without PSRAM, the SDK's session also needs larger buffers for the answers, or they end in `:too_long`:
-   [`muse_ruby.h`](example/components/muse_ruby/integration/muse_ruby.h) of the example chooses them.
+   on by default. Without PSRAM, the SDK's session also needs larger buffers for the answers, or they end in `:too_long`, and
+   the SDK has no setting for them: [`sdk-option.patch`](example/sdk-option.patch) of the example adds
+   `CONFIG_HOMEHUB_SMALL_CONTROL_SESSION` to your copy of the SDK.
 4. **The VM.** Start it in a FreeRTOS task of its own, and run your program there. The blocks run on that task.
 
 [`example/components/muse_ruby`](example/components/muse_ruby) does 2, 3 and 4, and

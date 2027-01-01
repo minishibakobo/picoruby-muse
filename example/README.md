@@ -113,6 +113,12 @@ The Wi-Fi password and the token stay in the board's flash. Before you give the 
 
 To check the answers of Muse on your board, follow [CHECK.md](CHECK.md).
 
+## The change to the SDK
+
+Without PSRAM, the SDK does not receive the longer answers of Muse, and it has no setting for it.
+[`sdk-option.patch`](sdk-option.patch) adds one. `picorake build` applies it to a copy of the SDK in `build/` and builds from
+the copy. If you move to another commit of the SDK in [`env.sh`](env.sh) and the patch no longer fits, the build stops there.
+
 ## Use another board
 
 This example has run on the DualKey only. For another board, change these files:
@@ -120,13 +126,13 @@ This example has run on the DualKey only. For another board, change these files:
 | | |
 |---|---|
 | [`firmware/sdkconfig.dualkey`](firmware/sdkconfig.dualkey) | the pins of the setup button and the LEDs, and the memory settings that make room for the VM |
-| [`firmware/sdkconfig.nopsram`](firmware/sdkconfig.nopsram) | the chip, 8 MB of flash, no PSRAM |
+| [`firmware/sdkconfig.nopsram`](firmware/sdkconfig.nopsram) | the chip, 8 MB of flash, no PSRAM, and the setting of `sdk-option.patch`: leave it out on a board with PSRAM |
 | [`board.rb`](board.rb) | the check in `dualkey?`, which refuses other boards |
 | [`app.rb`](app.rb), [`ask.rb`](ask.rb) | the pin of KEY2 |
 
 ## Files from other projects
 
-- [`firmware/sdkconfig.nopsram`](firmware/sdkconfig.nopsram) is adapted from the Muse Gadget SDK, under the
-  [Apache License 2.0](../LICENSES/muse-gadget-sdk.txt).
+- [`firmware/sdkconfig.nopsram`](firmware/sdkconfig.nopsram) is adapted from the Muse Gadget SDK, and
+  [`sdk-option.patch`](sdk-option.patch) changes two files of it, under the [Apache License 2.0](../LICENSES/muse-gadget-sdk.txt).
 - [`build_config.rb`](build_config.rb) and [`components/muse_ruby/CMakeLists.txt`](components/muse_ruby/CMakeLists.txt) are
   adapted from [R2P2-ESP32](https://github.com/picoruby/R2P2-ESP32), under [its MIT License](../LICENSES/R2P2-ESP32.txt).
