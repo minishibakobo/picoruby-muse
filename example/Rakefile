@@ -31,3 +31,24 @@ namespace :token do
     ruby "#{__dir__}/board.rb", "give-token"
   end
 end
+
+# Homebrew keeps OpenSSL out of the compiler's sight, and PicoRuby for the computer links it
+def openssl
+  return {} unless RUBY_PLATFORM.include?("darwin")
+  prefix = IO.popen(["brew", "--prefix", "openssl"]) { |io| io.read }.chomp
+  { "CPATH" => "#{prefix}/include", "LIBRARY_PATH" => "#{prefix}/lib" }
+end
+
+desc "Check app.rb and the mrbgem with a pretend Muse, without a board or ESP-IDF"
+task :test do
+  picoruby = "#{__dir__}/build/R2P2-ESP32/components/picoruby-esp32/picoruby"
+  abort "run picorake setup first" unless File.directory?("#{picoruby}/mrbgems")
+  vm = "#{__dir__}/build/picotest/picoruby-test/bin/picoruby"
+  unless File.exist?(vm)
+    cruby = RbConfig::CONFIG["bindir"]
+    env = { "PATH" => "#{cruby}:#{ENV["PATH"]}", "LC_ALL" => "C.UTF-8", "MRUBY_CONFIG" => "picoruby-test", "MRUBY_BUILD_DIR" => "#{__dir__}/build/picotest" }.merge(openssl)
+    sh env, "#{cruby}/bundle", "install", chdir: picoruby
+    sh env, "#{cruby}/rake", chdir: picoruby
+  end
+  ruby "test/picotest.rb", picoruby, vm, chdir: "#{__dir__}/.."
+end

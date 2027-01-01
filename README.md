@@ -106,6 +106,42 @@ Muse.say("The watering can is empty.")
 
 Muse answers in the chat; the answer does not come back to your program. Keep the text under 3 KB.
 
+## Test your program
+
+You can check your commands on your computer, without a board, without Muse and without changing your program. The tests are
+for [Picotest](https://github.com/picoruby/picoruby/tree/master/mrbgems/picoruby-picotest), and
+[`test/mock/muse.rb`](test/mock/muse.rb) plays Muse:
+
+```ruby
+class CounterTest < Picotest::Test
+  def test_muse_adds_to_the_counter
+    muse = Muse::Mock.run("/path/to/app.rb")
+    assert_equal({ "count" => 2, "ok" => true }, muse.call("demo.count", "by" => 2))
+  end
+end
+```
+
+- `Muse::Mock.run` runs your program until it waits for Muse. With `connected: false`, `Muse.connected?` is false until the
+  test calls `connect`.
+- `call` calls a command and returns what Muse gets. After an error, that is a Hash with `"ok" => false` and `"error"`.
+- `messages` holds what your program sent with `Muse.say`. `commands` holds the names of its commands.
+- `disconnect` ends the connection. Then `Muse.say` returns `false`.
+
+It does not check `timeout_ms`: a block that takes too long still answers.
+
+[`gpio.rb`](test/mock/gpio.rb) in the same directory lets a test set the level of a pin, such as `GPIO.pins[17] = 0`. It has
+only the methods that the example uses. For other hardware, write a small class like it.
+
+Save the test in `test`, with a name that ends in `_test.rb`. Then, in `example`, with the tools of
+[the example](example/README.md):
+
+```sh
+picorake setup    # once
+picorake test
+```
+
+On a Mac, `test` also needs OpenSSL from Homebrew: `brew install openssl`.
+
 ## Put it into your firmware
 
 The quickest start is [`example/`](example/README.md), with your own `app.rb` and the settings of your board. In a firmware
