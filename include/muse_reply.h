@@ -23,8 +23,8 @@ void muse_replies_free(muse_replies_t *replies);
 void muse_replies_reopen(muse_replies_t *replies);
 
 /* A new question, in place of the one before. Ask it when the answer to that one is complete or will not come: while Muse
-   has two to answer, it may give one answer to both, and need not tell which one an answer is for. */
-void muse_replies_ask(muse_replies_t *replies);
+   has two to answer, it may give one answer to both, and need not tell which one an answer is for. chat: the id of its side chat, or "" for the main chat. */
+void muse_replies_ask(muse_replies_t *replies, const char *chat);
 
 /* What Muse returned for the question: its id. False if it holds none. */
 bool muse_replies_acknowledge(muse_replies_t *replies, const char *json, size_t length);

@@ -29,7 +29,7 @@ begin(const char *name)
   title = name;
   muse_replies_free(replies);
   replies = muse_replies_new();
-  muse_replies_ask(replies);
+  muse_replies_ask(replies, "");
 }
 
 static void
@@ -340,7 +340,7 @@ static void
 ask(const char *id)
 {
   char json[80];
-  muse_replies_ask(replies);
+  muse_replies_ask(replies, "");
   int length = snprintf(json, sizeof(json), "{\"message_id\":\"%s\"}", id);
   CHECK(muse_replies_acknowledge(replies, json, (size_t)length));
 }
@@ -424,7 +424,7 @@ one_after_another(void)
   said();
   REPLY("r1", "One");
   USER("other");
-  muse_replies_ask(replies);
+  muse_replies_ask(replies, "");
   muse_replies_reopen(replies);
   USER("two");
   REPLY("r2", "Two");
@@ -571,7 +571,7 @@ any_order(void)
       all[0].seen = returned = false;
       all[0].parts = 1 + rand() % 3;
       snprintf(ids[0], sizeof(ids[0]), "u0-%d", ++turn);
-      muse_replies_ask(replies);
+      muse_replies_ask(replies, "");
     }
   }
 }

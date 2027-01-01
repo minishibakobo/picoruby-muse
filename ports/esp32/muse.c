@@ -1,6 +1,8 @@
 #include "../../include/picoruby_muse.h"
 #include "../../include/muse_reply.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <esp_log.h>
@@ -16,9 +18,8 @@
 #define MAX_COMMAND_TEXT 1536
 // Muse waits this much longer than the gadget, so that it gets the gadget's own timeout.
 #define MUSE_WAITS_LONGER_MS 2000
-// How long an answer that was given up can still come before Muse gets the next question.
-#define LATE_MS 60000
-#define LISTEN_AGAIN_MS 5000
+// The side chats that a device uses, one after the other, when an answer was given up.
+#define MAX_CHATS 8
 
 static const char *TAG = "muse_ruby";
 
@@ -321,7 +322,7 @@ on_said(void *context, int status, const uint8_t *data, size_t length, bool end)
 
 // The body of a message to the chat, or NULL.
 static char *
-message_body(const char *text)
+message_body(const char *text, const char *chat)
 {
   const char *node = identity_paired_node_id();
   if (!node[0]) return NULL;
@@ -329,6 +330,7 @@ message_body(const char *text)
   cJSON_AddStringToObject(message, "node_id", node);
   cJSON_AddStringToObject(message, "message", text);
   cJSON_AddStringToObject(message, "output_modality", "text");
+  if (chat) cJSON_AddStringToObject(message, "session_id", chat);
   char *body = cJSON_PrintUnformatted(message);
   cJSON_Delete(message);
   return body;
@@ -349,18 +351,19 @@ static const char *const message_headers[] = { "Content-Type", "application/json
 bool
 MUSE_say(const char *text)
 {
-  char *body = message_body(text);
+  char *body = message_body(text, NULL);
   if (!body) return false;
   int64_t id = post("/chat/stream", message_headers, body, on_said, NULL);
   cJSON_free(body);
   return id != 0;
 }
 
-// The questions whose answers the program waits for. Muse gets one at a time, for it can answer several messages with one of
-// its own, and in the main chat no event tells which message an answer is for. Only the VM task touches these.
+// The questions whose answers the program waits for. They have a side chat of their own, for in the main chat no event tells
+// which message an answer is for, and the user writes there too. Muse gets one at a time, for it can answer several messages
+// with one of its own. Only the VM task touches these.
 typedef struct {
   int id;
-  char *body;
+  char *text;
   bool partial;
   uint32_t timeout_ms;
 } question_t;
@@ -368,12 +371,16 @@ typedef struct {
 static question_t questions[MUSE_MAX_QUESTIONS];  // the oldest first
 static int question_count;
 
-// The question that Muse has: questions[0], or one that was given up, whose answer can still come and must not be taken for
-// the next one's. The session task writes here and in events, so both are used with the lock held, except for the ids of
-// requests and what only the VM task touches: taken, late, the times and version.
+static int chat_number;
+static bool chat_made;            // Muse has it, so its events can be had before a question is sent
+
+// The question that Muse has: questions[0]. The session task writes here and in events, so both are used with the lock held,
+// except for the ids of requests and what only the VM task touches: taken, again, deadline and version.
 static struct {
   bool taken;                     // Muse has one
-  bool late;                      // it was given up
+  bool again;                     // it was sent to a deleted chat before
+  bool gone;                      // the chat is deleted
+  int listened;                   // how often Muse did not know the chat
   char returned[1024];            // what Muse returned for the message
   size_t returned_length;
   bool returned_all;
@@ -381,7 +388,6 @@ static struct {
   void *context;                  // of its callbacks
   int64_t message_id;
   int64_t deadline;
-  int64_t listen_ms;              // when to ask for the events again
   uint32_t version;
 } current;
 
@@ -416,6 +422,7 @@ on_returned(void *context, int status, const uint8_t *data, size_t length, bool 
   take_lock();
   if (context == current.context && !current.returned_all) {
     if (status < 0 || status >= 300) {
+      current.gone = status == 404;
       current.failure = failure_of("the message", status);
       current.returned_all = true;
     }
@@ -451,10 +458,26 @@ close_events(void)
 {
   take_lock();
   bool cancel = events.id && !events.at_end;
-  events.open = false;
+  events.open = events.at_end = false;
+  events.failure = MUSE_ANSWER_PARTIAL;
   give_lock();
   if (cancel) noise_ctrl_req_cancel(events.id);
   events.id = 0;
+}
+
+// The id of the side chat: a UUID that is the same after a restart, so that a device does not fill the list of chats.
+static const char *
+chat_id(void)
+{
+  static char id[37];
+  uint64_t hash[2] = { 14695981039346656037ull, 1099511628211ull };
+  for (int i = 0; i < 2; i++) {
+    for (const char *c = identity_paired_node_id(); *c; c++) hash[i] = (hash[i] ^ (unsigned char)*c) * 1099511628211ull;
+    hash[i] = (hash[i] ^ (unsigned)(chat_number + 1)) * 1099511628211ull;
+  }
+  snprintf(id, sizeof(id), "%08" PRIx32 "-%04x-4%03x-%04x-%012" PRIx64, (uint32_t)(hash[0] >> 32), (unsigned)(hash[0] >> 16 & 0xffff),
+           (unsigned)(hash[0] & 0xfff), (unsigned)(hash[1] >> 48 & 0x3fff) | 0x8000, hash[1] & 0xffffffffffff);
+  return id;
 }
 
 static bool
@@ -478,12 +501,13 @@ open_events(void)
   }
   give_lock();
   if (open) return true;
-  events.id = post("/chat/subscribe", headers, "{}", on_events, context);
+  char body[60];
+  snprintf(body, sizeof(body), "{\"session_id\":\"%s\"}", chat_id());
+  events.id = post("/chat/subscribe", headers, body, on_events, context);
   if (!events.id) close_events();
   return events.id != 0;
 }
 
-// Muse no longer has the question, or nothing more is to come for it.
 static void
 end_current(void)
 {
@@ -495,28 +519,41 @@ end_current(void)
   current.taken = false;
 }
 
+// A late answer stays in the chat before.
+static void
+next_chat(void)
+{
+  close_events();
+  chat_number = (chat_number + 1) % MAX_CHATS;
+  chat_made = false;
+}
+
 static void
 drop_question(void)
 {
-  cJSON_free(questions[0].body);
+  free(questions[0].text);
   question_count--;
   memmove(&questions[0], &questions[1], sizeof(question_t) * (size_t)question_count);
 }
 
 // Gives questions[0] to Muse.
 static bool
-send_question(void)
+send_question(bool again)
 {
+  char *body = message_body(questions[0].text, chat_id());
+  if (!body) return false;
   take_lock();
-  muse_replies_ask(replies);
+  muse_replies_ask(replies, chat_id());
   void *context = (void *)(uintptr_t)++generation;
   memset(&current, 0, sizeof(current));
   current.context = context;
   current.taken = true;
+  current.again = again;
   current.deadline = now_ms() + questions[0].timeout_ms;
   give_lock();
-  // The events first, so that the answer cannot come before them.
-  if (open_events()) current.message_id = post("/chat/stream", message_headers, questions[0].body, on_returned, context);
+  // The events first, so that the answer cannot come before them, if Muse has the chat.
+  if (!chat_made || open_events()) current.message_id = post("/chat/stream", message_headers, body, on_returned, context);
+  cJSON_free(body);
   if (current.message_id) return true;
   end_current();
   return false;
@@ -527,13 +564,20 @@ MUSE_ask(int id, const char *text, bool partial, uint32_t timeout_ms)
 {
   if (!replies) replies = muse_replies_new();
   if (!replies || question_count == MUSE_MAX_QUESTIONS || !MUSE_connected()) return false;
-  char *body = message_body(text);
-  if (!body) return false;
-  questions[question_count++] = (question_t){ .id = id, .body = body, .partial = partial, .timeout_ms = timeout_ms };
-  if (question_count > 1 || current.taken || send_question()) return true;
+  char *copy = strdup(text);
+  if (!copy) return false;
+  questions[question_count++] = (question_t){ .id = id, .text = copy, .partial = partial, .timeout_ms = timeout_ms };
+  if (question_count > 1 || current.taken || send_question(false)) return true;
   drop_question();
   close_events();
   return false;
+}
+
+// With the lock held. The chat is deleted, as the message will tell, or the message makes it now.
+static bool
+chat_is_unknown(void)
+{
+  return events.open && events.status == 404 && current.listened < 2;
 }
 
 // With the lock held.
@@ -542,35 +586,42 @@ state_of_current(int64_t now)
 {
   // A connection that is lost after the whole answer takes nothing from it.
   if (muse_replies_complete(replies, now, events.at_end)) return MUSE_ANSWER_DONE;
-  if (current.late) return now < current.deadline && current.failure != MUSE_ANSWER_REFUSED ? MUSE_ANSWER_PARTIAL : MUSE_ANSWER_TIMEOUT;
+  if (current.gone && !current.again) return MUSE_ANSWER_PARTIAL;
   if (current.failure != MUSE_ANSWER_PARTIAL) return current.failure;
+  if (chat_is_unknown()) return MUSE_ANSWER_PARTIAL;
   if (events.failure != MUSE_ANSWER_PARTIAL) return events.failure;
   if (events.at_end && current.returned_all) return MUSE_ANSWER_DISCONNECTED;
   if (now < current.deadline) return MUSE_ANSWER_PARTIAL;
   return muse_replies_skipped(replies) ? MUSE_ANSWER_TOO_LONG : MUSE_ANSWER_TIMEOUT;
 }
 
-// Waits for the late answer, if there is one to wait for, and then gives Muse the next question. False if that one cannot be
-// sent.
+// Listens to a chat that Muse has just made, and gives Muse the next question. False if that one cannot be sent.
 static bool
 go_on(void)
 {
-  if (current.late) {
-    take_lock();
-    bool over = state_of_current(now_ms()) != MUSE_ANSWER_PARTIAL;
-    bool lost = events.at_end;
-    give_lock();
-    if (!over) {
-      if (lost && now_ms() >= current.listen_ms && MUSE_connected()) {
-        current.listen_ms = now_ms() + LISTEN_AGAIN_MS;
-        open_events();
-      }
-      return true;
-    }
+  take_lock();
+  bool taken = current.taken && current.returned_all && current.failure == MUSE_ANSWER_PARTIAL;
+  bool gone = current.taken && current.gone && !current.again;
+  bool unknown = current.taken && chat_is_unknown();
+  give_lock();
+  if (unknown) {
+    current.listened++;
+    close_events();
+  }
+  if (gone) {
     end_current();
+    next_chat();
+    return send_question(true);
+  }
+  if (taken && !events.open) {
+    chat_made = open_events();
+    if (chat_made) return true;
+    end_current();
+    next_chat();
+    return false;
   }
   if (current.taken) return true;
-  if (question_count) return send_question();
+  if (question_count) return send_question(false);
   if (events.open) close_events();
   return true;
 }
@@ -586,7 +637,6 @@ MUSE_take_answer(muse_answer_t *answer)
     text = NULL;
     return false;
   }
-  if (sent && !lost && current.late) return false;
   if (!text && !(text = malloc(MUSE_REPLY_TEXT + 1))) return false;
   const question_t *question = &questions[0];
   *answer = (muse_answer_t){ .id = question->id, .text = text, .state = MUSE_ANSWER_DISCONNECTED };
@@ -600,13 +650,8 @@ MUSE_take_answer(muse_answer_t *answer)
     current.version = version;
     give_lock();
     if (answer->state == MUSE_ANSWER_PARTIAL) return length != 0;
-    if (answer->state == MUSE_ANSWER_DONE || answer->state == MUSE_ANSWER_REFUSED) {
-      end_current();
-    }
-    else {
-      current.late = true;
-      current.deadline = now_ms() + LATE_MS;
-    }
+    end_current();
+    if (answer->state != MUSE_ANSWER_DONE) next_chat();
   }
   drop_question();
   lost = lost ? lost - 1 : answer->state == MUSE_ANSWER_DISCONNECTED ? question_count : 0;

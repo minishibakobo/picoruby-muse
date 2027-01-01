@@ -144,8 +144,9 @@ is_made(const char *session)
 static void
 event(const char *session, const char *name, const char *payload)
 {
-  char line[400];
-  snprintf(line, sizeof(line), "{\"type\":\"event\",\"event\":\"%s\",\"payload\":{%s%s}}\n", name, payload, session[0] ? ",\"is_thread\":true" : "");
+  char line[500], side[90] = "";
+  if (session[0]) snprintf(side, sizeof(side), ",\"is_thread\":true,\"session_id\":\"%s\"", session);
+  snprintf(line, sizeof(line), "{\"type\":\"event\",\"event\":\"%s\",\"payload\":{%s%s}}\n", name, payload, side);
   for (int i = 0; i < opened; i++) {
     if (!sdk[i].open || strcmp(sdk[i].path, "/chat/subscribe") || strcmp(sdk[i].session, session)) continue;
     int status = sdk[i].returned ? 0 : 200;
@@ -269,7 +270,7 @@ wait_ms(int ms)
       if (!request->open || request->returned || clock_ms() - request->at_ms < 100) continue;
       bool listens = strcmp(request->path, "/chat/subscribe") == 0;
       if (listens && is_made(request->session)) continue;
-      char json[80];
+      char json[120];
       int status = listens || (removed && strcmp(request->session, removed) == 0) ? 404 : refused_status ? refused_status : 200;
       request->returned = true;
       snprintf(json, sizeof(json), "{\"ok\":true,\"result\":{\"message_id\":\"m%d-%s\"}}", scene, request->said);
@@ -316,7 +317,6 @@ ask(int id, const char *text)
 #define HEARD(id, what) check(heard[id].count == 1 && heard[id].state == MUSE_ANSWER_DONE && strcmp(heard[id].text, what) == 0, \
                               heard[id].count ? heard[id].text[0] ? heard[id].text : "no text" : "not heard", __LINE__)
 #define GAVE_UP(id, why) CHECK(heard[id].count == 1 && heard[id].state == MUSE_ANSWER_##why && !heard[id].text[0])
-#define WAITS(id) CHECK(!heard[id].count)
 
 /* As on the board: one alone, two at once, and two more, 3 seconds apart, while those wait. */
 static void
@@ -380,15 +380,36 @@ in_line(void)
   HEARD(1, "a");
   HEARD(2, "b");
 
-  begin("one answer to us and somebody else");
+  begin("somebody writes in the chat of the questions");
   CHECK(ask(1, "a"));
   run(1000);
-  phone("phone");
+  hear("phone", chat[0].session);
   run(200000);
   GAVE_UP(1, TIMEOUT);
   CHECK(ask(2, "b"));
   run(10000);
   HEARD(2, "b");
+
+  begin("the chat is the same for the next question, and without a block it is the main chat");
+  CHECK(ask(1, "a"));
+  run(10000);
+  CHECK(MUSE_say("plain") && ask(2, "b"));
+  run(10000);
+  HEARD(1, "a");
+  HEARD(2, "b");
+  CHECK(strlen(chat[0].session) == 36 && strcmp(chat[0].session, chat[2].session) == 0 && !chat[1].session[0]);
+
+  begin("the user deleted the chat");
+  char gone[40];
+  CHECK(ask(1, "a"));
+  run(10000);
+  snprintf(gone, sizeof(gone), "%s", chat[0].session);
+  removed = gone;
+  chat_count = 0;
+  CHECK(ask(2, "b"));
+  run(10000);
+  HEARD(2, "b");
+  CHECK(chat_count == 1 && strcmp(chat[0].session, gone));
 }
 
 static void
@@ -399,10 +420,10 @@ late(void)
   CHECK(MUSE_ask(1, "a", false, 5000) && ask(2, "b"));
   run(5200);
   GAVE_UP(1, TIMEOUT);
-  run(20000);
-  CHECK(chat_count == 1);
-  run(20000);
-  CHECK(chat_count == 2);
+  run(5000);
+  CHECK(chat_count == 2 && strcmp(chat[0].session, chat[1].session));
+  HEARD(2, "b");
+  run(35000);
   HEARD(2, "b");
 
   begin("the same, and the next question comes later");
@@ -414,14 +435,11 @@ late(void)
   run(40000);
   HEARD(2, "b");
 
-  begin("one without an answer holds up the others for a minute, and harms none");
+  begin("one without an answer harms none after it");
   silent = "a";
   CHECK(MUSE_ask(1, "a", false, 5000) && MUSE_ask(2, "b", false, 20000) && ask(3, "c"));
-  run(64000);
+  run(16000);
   GAVE_UP(1, TIMEOUT);
-  WAITS(2);
-  CHECK(chat_count == 1);
-  run(20000);
   HEARD(2, "b");
   HEARD(3, "c");
 }
@@ -466,9 +484,7 @@ lost(void)
   run(5000);
   online = true;
   CHECK(ask(2, "b"));
-  run(20000);
-  CHECK(chat_count == 1);
-  run(20000);
+  run(40000);
   HEARD(2, "b");
 
   begin("only the requests are lost, and the block says it again");
@@ -554,6 +570,14 @@ compare(void)
   run(200000);
   result(2, "b", asked);
   result(3, "c", asked);
+  begin("answered before anybody can listen to the new chat");
+  silent = "a";
+  slow = "b";
+  slow_ms = 0;
+  asked = clock_ms();
+  CHECK(MUSE_ask(1, "a", false, 5000) && ask(2, "b"));
+  run(150000);
+  result(2, "b", asked);
   begin("the last of four in a row");
   asked = clock_ms();
   for (int id = 1; id <= 4; id++) CHECK(ask(id, (const char *[]){ "a", "b", "c", "d" }[id - 1]));

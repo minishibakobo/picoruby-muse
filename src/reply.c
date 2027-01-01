@@ -44,6 +44,7 @@ typedef struct {
 } question_t;
 
 struct muse_replies {
+  message_id_t chat;          /* the side chat of the question */
   question_t question;
   user_t users[MAX_USERS];    /* oldest first */
   int user_count;
@@ -235,6 +236,15 @@ is_string(json_t json)
   return is(&json, '"');
 }
 
+static message_id_t
+hash_of(const char *id)
+{
+  if (!*id) return 0;
+  message_id_t hash = 14695981039346656037ull;
+  for (; *id; id++) hash = (hash ^ (unsigned char)*id) * 1099511628211ull;
+  return hash ? hash : 1;
+}
+
 /* A live event names a message by its id, and the stored message may have a prefix before it. */
 static message_id_t
 id_of(json_t json)
@@ -242,11 +252,7 @@ id_of(json_t json)
   const size_t prefix = sizeof(ROW_PREFIX) - 1;
   char text[128];
   name(json, text, sizeof(text));
-  const char *id = strncmp(text, ROW_PREFIX, prefix) ? text : text + prefix;
-  if (!*id) return 0;
-  message_id_t hash = 14695981039346656037ull;
-  for (; *id; id++) hash = (hash ^ (unsigned char)*id) * 1099511628211ull;
-  return hash ? hash : 1;
+  return hash_of(strncmp(text, ROW_PREFIX, prefix) ? text : text + prefix);
 }
 
 /* Steps to the next member of an object, or to the next item of an array when key is NULL. Start with first true. */
@@ -466,9 +472,9 @@ typedef struct {
   char event[24];
   bool is_event;
   uint64_t seq;
-  message_id_t message_id, id, reply_to, parent;
+  message_id_t message_id, id, reply_to, parent, chat;
   bool ready;
-  bool thread;      /* of a side chat */
+  bool thread;      /* of a side chat, and not known to be the question's */
   json_t display_text, transcript, content, text, status, activity;
 } event_t;
 
@@ -488,6 +494,7 @@ read_members(event_t *event, json_t json, json_t *payload)
     }
     else if (strcmp(key, "message_id") == 0) event->message_id = id_of(value);
     else if (strcmp(key, "id") == 0) event->id = id_of(value);
+    else if (strcmp(key, "session_id") == 0) event->chat = id_of(value);
     else if (strcmp(key, "reply_to_message_id") == 0) event->reply_to = id_of(value);
     else if (strcmp(key, "parent_message_id") == 0) event->parent = id_of(value);
     else if (strcmp(key, "display_text_ready") == 0) event->ready = !is(&value, 'f');
@@ -566,6 +573,8 @@ on_event(muse_replies_t *replies, const char *line, size_t length, int64_t now_m
   read_members(&event, json, &payload);
   if (!event.is_event || !payload.at) return;
   read_members(&event, payload, NULL);
+  if (event.chat && replies->chat && event.chat != replies->chat) return;
+  if (event.chat && event.chat == replies->chat) event.thread = false;
   message_id_t id = event.message_id ? event.message_id : event.id;
   message_id_t parent = event.reply_to ? event.reply_to : event.parent;
 
@@ -683,6 +692,8 @@ muse_replies_reopen(muse_replies_t *replies)
 {
   /* What happened in between is not known, so only a question that is under way keeps what came before. */
   if (!replies->question.id) replies->user_count = 0;
+  /* The first message of a side chat makes it, before anybody can listen. */
+  else if (!find_user(replies, replies->question.id)) add_user(replies, replies->question.id);
   drop_line(replies);
   replies->skipping = replies->skipped = replies->busy = false;
   replies->seq_user = replies->seq_stored = replies->seq_live = 0;
@@ -691,7 +702,7 @@ muse_replies_reopen(muse_replies_t *replies)
 /* Muse can answer several messages of the user with one of its own, and need not say that it is at rest. So an answer that is
    done and does not tell its message counts for every one before it. */
 void
-muse_replies_ask(muse_replies_t *replies)
+muse_replies_ask(muse_replies_t *replies, const char *chat)
 {
   int answered = 0;
   for (int i = 0; i < replies->user_count; i++) {
@@ -711,6 +722,8 @@ muse_replies_ask(muse_replies_t *replies)
     message->ours = false;
     if (message->done && !message->sure) message->after = 0;    /* whose it was no longer matters */
   }
+  if (hash_of(chat) != replies->chat) replies->user_count = replies->count = 0;
+  replies->chat = hash_of(chat);
   replies->question = (question_t){ 0 };
   replies->skipped = false;
 }

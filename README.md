@@ -108,7 +108,7 @@ Keep the text under 3 KB.
 
 ### Get the answer
 
-Muse answers in the chat. Give `Muse.say` a block, and your program gets the answer too:
+Give `Muse.say` a block, and your program gets the answer of Muse:
 
 ```ruby
 Muse.say("Is it going to rain today?") do |reply|
@@ -156,13 +156,13 @@ answer can still be in the chat.
 
 - The block runs in `Muse.run`, between the commands. `Muse.say` itself does not wait.
 - Up to 4 messages with a block can wait. A fifth returns `false` and is not sent. A block may say the next thing.
+- A message with a block goes to a side chat of the device, and the answer is there too, not in your main chat. So what you
+  write in the main chat does not get in the way. A `Muse.say` without a block goes to the main chat.
 - Muse gets them one at a time, each after the answer to the one before, so each answer comes to the block of its own message.
   `timeout_ms` counts from when Muse gets the message.
-- After an error other than `:refused`, the next one goes once the late answer has come, or after a minute without it. If the
-  connection is lost, all that wait end in `:disconnected`.
-- Your block gets the answer to its own message, not to what you or others write in the chat. If Muse has those to answer at
-  the same time and does not tell which one an answer is for, it is not guessed, and the wait ends in `:timeout`. A `Muse.say`
-  without a block is sent at once, and counts as such a message too.
+- After an error, the next one goes to another side chat, so that a late answer is not taken for its own. A device uses up to
+  8 in turn. If the connection is lost, all that wait end in `:disconnected`.
+- If somebody writes in the side chat while a message waits, its answer can be lost in `:timeout`.
 - The block gets the whole answer about half a second after Muse is done. If Muse does not tell that it is done, that is after
   3 quiet seconds.
 
