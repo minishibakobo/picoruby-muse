@@ -6,6 +6,7 @@ module Muse
     MAX_DEPTH = 8
     MAX_KEY = 63
     MAX_TURNS = 10
+    MAX_QUESTIONS = 4
 
     # Runs the program in the file until it waits for Muse.
     def self.run(path, connected: true)
@@ -18,6 +19,7 @@ module Muse
     def initialize(program = nil, connected: true, &block)
       @connected = connected
       @messages = []
+      @waiting = []
       @commands = []
       @text = 0
       Muse.mock = self
@@ -34,8 +36,34 @@ module Muse
       self
     end
 
+    # The connection ends, and with it the wait for every answer.
     def disconnect
       @connected = false
+      no_reply(:disconnected) while waiting?
+      self
+    end
+
+    # What the program has said with a block and waits to have answered, oldest first.
+    def waiting
+      @waiting.map { |question| question[:said] }
+    end
+
+    def waiting?
+      !@waiting.empty?
+    end
+
+    # Answers the oldest Muse.say that waits, or the one that said to:. With done: false, the text is the answer so far, and
+    # more comes.
+    def reply(text, to: nil, done: true, cut: false)
+      question = question_of(to)
+      question[:heard] = text
+      hear(question, done ? :done : nil, cut) if done || question[:partial]
+      self
+    end
+
+    # The answer does not come, or stops: :timeout, :disconnected, :refused or :too_long.
+    def no_reply(error = :timeout, to: nil)
+      hear(question_of(to), error, false)
       self
     end
 
@@ -113,6 +141,18 @@ module Muse
       @connected
     end
 
+    def ask(id, text, partial)
+      return false if @waiting.size == MAX_QUESTIONS || !say(text)
+      @waiting << { id: id, said: text, partial: partial, heard: "" }
+      true
+    end
+
+    def take_answer
+      answer = @answer_to_say
+      @answer_to_say = nil
+      answer
+    end
+
     def say(text)
       raise TypeError, "#{text.class} cannot be converted to String" unless text.is_a?(String)
       @messages << text if @connected
@@ -120,6 +160,19 @@ module Muse
     end
 
     private
+
+    def question_of(said)
+      question = said ? @waiting.find { |waiting| waiting[:said] == said } : @waiting[0]
+      question or raise Error, "no Muse.say waits for this answer: #{waiting.inspect}"
+    end
+
+    def hear(question, state, cut)
+      raise Error, "the program cannot hear; does it call Muse.run?" unless @program
+      @waiting.delete(question) if state
+      @answer_to_say = [question[:id], question[:heard], state, cut]
+      @idle = false
+      go_on
+    end
 
     def stop
       @program = Fiber.current
@@ -161,8 +214,16 @@ module Muse
       mock.connected?
     end
 
-    def say(text)
+    def _say(text)
       mock.say(text)
+    end
+
+    def _ask(id, text, partial, timeout_ms)
+      mock.ask(id, text, partial)
+    end
+
+    def _take_answer
+      mock.take_answer
     end
   end
 end

@@ -1,0 +1,34 @@
+diff --git a/esp32/main/Kconfig.projbuild b/esp32/main/Kconfig.projbuild
+index 8d295cf..eb83b8c 100644
+--- a/esp32/main/Kconfig.projbuild
++++ b/esp32/main/Kconfig.projbuild
+@@ -599,6 +599,16 @@ menu "ESP32 Device SDK"
+             of flash and a small queue in RAM, and on boards with PSRAM
+             104 KB of it for the session's larger inbound buffers.
+ 
++    config HOMEHUB_SMALL_CONTROL_SESSION
++        bool "Room for chat events without PSRAM"
++        default n
++        depends on HOMEHUB_DAEMON_REQUESTS && !SPIRAM && !HOMEHUB_TUNNEL
++        help
++            Muse sends the events of its chat in frames of up to 16 KB. Without
++            PSRAM, the session takes 12 KB and ends at a larger one. With this on
++            it takes 17 KB, and its outbound buffers are smaller: 10 KB less RAM
++            in all. Boards with the full UI have it without this option.
++
+     config HOMEHUB_DEV_BUILD
+         bool "Dev build (dev signing key + dev-only affordances)"
+         default y
+diff --git a/esp32/main/noise_control.cpp b/esp32/main/noise_control.cpp
+index c2394ed..185c27b 100644
+--- a/esp32/main/noise_control.cpp
++++ b/esp32/main/noise_control.cpp
+@@ -153,7 +153,7 @@ static char s_noise_host[256] = NOISE_DEFAULT_HOST;
+ // below are smaller. The CYD's status screen leaves too little internal RAM for
+ // the usual Link buffers, so it takes the smaller ones too.
+ #if (CONFIG_MUSE_ENABLED && !CONFIG_SPIRAM && !CONFIG_HOMEHUB_TUNNEL) || \
+-    CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341
++    CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341 || CONFIG_HOMEHUB_SMALL_CONTROL_SESSION
+ #define SMALL_CONTROL_SESSION 1
+ #else
+ #define SMALL_CONTROL_SESSION 0

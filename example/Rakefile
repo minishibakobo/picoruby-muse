@@ -3,9 +3,16 @@ task :setup do
   sh "#{__dir__}/setup.sh"
 end
 
-desc "Build the firmware with app.rb in it"
+desc "Build the firmware with app.rb in it, or with the program of this directory that APP names"
 task :build do
   sh({ "RUBY" => RbConfig.ruby }, "#{__dir__}/build.sh")
+end
+
+namespace :container do
+  desc "Build the same firmware in a container with ESP-IDF in it, into build/container/"
+  task :build do
+    sh "#{__dir__}/build-in-container.sh"
+  end
 end
 
 desc "Write the firmware to the board and keep its pairing, Wi-Fi and token"
@@ -50,5 +57,18 @@ task :test do
     sh env, "#{cruby}/bundle", "install", chdir: picoruby
     sh env, "#{cruby}/rake", chdir: picoruby
   end
+  reply_test = "#{__dir__}/build/picotest/reply_test"
+  sh "cc", "-Wall", "-o", reply_test, "#{__dir__}/../test/reply_test.c", "#{__dir__}/../src/reply.c"
+  sh reply_test
+  sdk = "#{__dir__}/build/muse-gadget-sdk/esp32"
+  port_test = "#{__dir__}/build/picotest/port_test"
+  sh "cc", "-Wall", "-o", port_test, *%W[test/stub #{sdk}/tests/link_fakes #{sdk}/main].map { |dir| "-I#{dir}" },
+     "test/port_test.c", "src/reply.c", "#{sdk}/tests/link_fakes/cJSON.c", "-lm", chdir: "#{__dir__}/.."
+  sh port_test
   ruby "test/picotest.rb", picoruby, vm, chdir: "#{__dir__}/.."
+end
+
+desc "Show how often an answer comes to the right question when Muse has other messages to answer too"
+task compare: :test do
+  sh "#{__dir__}/build/picotest/port_test", "compare"
 end
