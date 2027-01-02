@@ -469,6 +469,80 @@ one_after_another(void)
   DONE(1500);
 }
 
+/* Muse says that it works on the next question before it gives that question. */
+static void
+early_work(void)
+{
+  for (int late = 0; late < 2; late++) {
+    begin(late ? "work before the next question, and Muse returns its id last" : "work before the next question");
+    said();
+    START("r1");
+    PIECE("r1", "One");
+    END("r1");
+    event("task.status", "\"status\":\"completed\"", 0);
+    REST(0);
+    DONE(500);
+    muse_replies_ask(replies, "");
+    if (!late) CHECK(muse_replies_acknowledge(replies, "{\"message_id\":\"two\"}", 20));
+    event("task.status", "\"status\":\"running\"", 1000);
+    event("task.status", "\"status\":\"running\"", 1000);
+    USER("two");
+    WORK(1000);
+    START("r2");
+    PIECE("r2", "Two");
+    if (late) CHECK(muse_replies_acknowledge(replies, "{\"message_id\":\"two\"}", 20));
+    TEXT("Two");
+    NOT_DONE(100000);
+    REST(2000);
+    END("r2");
+    event("task.status", "\"status\":\"completed\"", 2000);
+    NOT_DONE(2499);
+    DONE(2500);
+    TEXT("Two");
+  }
+
+  begin("the work before the next question was more on the one before");
+  said();
+  REPLY("r1", "One");
+  REST(0);
+  ask("two");
+  WORK(0);
+  START("r1b");
+  USER("two");
+  PIECE("r1b", "More");
+  END("r1b");
+  TEXT("");
+  START("r2");
+  PIECE("r2", "Two");
+  TEXT("");
+  STORED("r2", "two", "Two");
+  TEXT("Two");
+
+  begin("work that names the one before is not for the next question");
+  said();
+  REPLY("r1", "One");
+  REST(0);
+  ask("two");
+  event("agent.status", "\"activity_code\":\"working\",\"reply_to_message_id\":\"note\"", 0);
+  WORK(0);
+  USER("two");
+  START("r1b");
+  PIECE("r1b", "More");
+  TEXT("");
+
+  begin("the early work was for somebody else, who came before us");
+  said();
+  REPLY("r1", "One");
+  REST(0);
+  ask("two");
+  WORK(0);
+  USER("other");
+  USER("two");
+  START("x");
+  PIECE("x", "For the other");
+  TEXT("");
+}
+
 static void
 sizes(void)
 {
@@ -575,6 +649,10 @@ any_order(void)
       }
       if (!all[i].seen) {
         if (pick(4)) continue;
+        if (!working && pick(2)) {
+          WORK(0);
+          working = true;
+        }
         snprintf(payload, sizeof(payload), "\"message_id\":\"%s\"", ids[i]);
         event("message.user", payload, 0);
         all[i].seen = true;
@@ -628,6 +706,7 @@ main(void)
     texts();
     work();
     one_after_another();
+    early_work();
     sizes();
   }
   any_order();

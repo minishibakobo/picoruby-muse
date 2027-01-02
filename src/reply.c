@@ -48,6 +48,7 @@ struct muse_replies {
   question_t question;
   user_t users[MAX_USERS];    /* oldest first */
   int user_count;
+  message_id_t guess;         /* the user's message taken up again for work that may be for the next one, 0 if none */
   message_t messages[MAX_MESSAGES];
   int count;
   uint64_t seq_user, seq_stored, seq_live;
@@ -532,9 +533,23 @@ user_of(muse_replies_t *replies, message_id_t about)
 }
 
 static void
-works_on(user_t *user)
+works_on(muse_replies_t *replies, user_t *user)
 {
-  if (user) user->rested = user->over = false;
+  if (!user) return;
+  user->rested = user->over = false;
+  if (user->id == replies->guess) replies->guess = 0;
+}
+
+/* Muse can say that it works on a question before it gives the question itself. So work that names no message, after Muse was
+   at rest and while the question is still to come, is only taken for more on the message before it until the next one is here. */
+static void
+works_on_something(muse_replies_t *replies)
+{
+  user_t *user = newest_user(replies);
+  bool guess = user && (replies->guess == user->id || open_users(replies) == 0);
+  for (int i = 0; i < replies->user_count; i++) guess &= !is_question(replies, replies->users[i].id);
+  works_on(replies, user);
+  if (guess) replies->guess = user->id;
 }
 
 /* Most of these name no message: then they are of whatever Muse does in this chat. */
@@ -551,7 +566,8 @@ on_status(muse_replies_t *replies, const event_t *event, message_id_t parent, in
   bool end = task && any(event->status, ended);
   bool busy = !end && !any(state, resting) && !any(state, ended);
   if (user) user->changed_ms = now_ms;
-  if (busy) works_on(user ? user : newest_user(replies));
+  if (busy && user) works_on(replies, user);
+  else if (busy) works_on_something(replies);
   else if (end && user) user->over = true;
   else if (!task && !parent) {
     for (int i = 0; i < replies->user_count; i++) {
@@ -598,7 +614,11 @@ on_event(muse_replies_t *replies, const char *line, size_t length, int64_t now_m
   }
   if (!id) return;
   if (user) {
-    if (!find_user(replies, id)) add_user(replies, id);
+    if (find_user(replies, id)) return;
+    user_t *before = find_user(replies, replies->guess);
+    if (before) before->rested = true;
+    replies->guess = 0;
+    add_user(replies, id);
     return;
   }
 
@@ -619,7 +639,7 @@ on_event(muse_replies_t *replies, const char *line, size_t length, int64_t now_m
   }
   if (parent) message->parent = parent;
   decide(replies, message);
-  if (start) works_on(message->parent ? find_user(replies, message->parent) : newest_user(replies));
+  if (start) works_on(replies, message->parent ? find_user(replies, message->parent) : newest_user(replies));
   if (!is_open(replies, message)) {
     clear(message);
     return;
@@ -696,6 +716,7 @@ muse_replies_reopen(muse_replies_t *replies)
   else if (!find_user(replies, replies->question.id)) add_user(replies, replies->question.id);
   drop_line(replies);
   replies->skipping = replies->skipped = replies->busy = false;
+  replies->guess = 0;
   replies->seq_user = replies->seq_stored = replies->seq_live = 0;
 }
 
@@ -721,6 +742,7 @@ muse_replies_ask(muse_replies_t *replies, const char *chat)
   if (hash_of(chat) != replies->chat) replies->user_count = replies->count = 0;
   replies->chat = hash_of(chat);
   replies->question = (question_t){ 0 };
+  replies->guess = 0;
   replies->skipped = false;
 }
 
